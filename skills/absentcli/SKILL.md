@@ -2,7 +2,7 @@
 name: absentcli
 description: >-
   Complete operational manual for absentcli, the headless AbsentMotion (C++20 + Skia)
-  motion graphics CLI and 60-tool MCP server. Use whenever creating, editing,
+  motion graphics CLI and 61-tool MCP server. Use whenever creating, editing,
   migrating, decompiling, validating, packaging (.amproj), or rendering
   AbsentMotion/Alight Motion XML scenes, writing Keyflow curves, building
   camera/null rigs, or applying AbsentMotion effects.
@@ -10,7 +10,7 @@ description: >-
 
 # `absentcli` Technical Manual
 
-`absentcli` wraps AbsentMotion's C++20 + Skia rendering engine (`amx_render`) with 59 CLI commands and 60 MCP tools. Every render runs natively headless without a browser.
+`absentcli` wraps AbsentMotion's C++20 + Skia rendering engine (`amx_render`) with 60 CLI commands and 61 MCP tools. Every render runs natively headless without a browser.
 
 Read the specialized reference files before writing complex XML or choosing parameters:
 
@@ -23,7 +23,7 @@ Read the specialized reference files before writing complex XML or choosing para
 - [Pro Editor Patterns and Study Recipes](./references/pro-edit-patterns.md)
 - [3D Scenes, Cameras, Lights, Models, and 3D Effects](./references/3d-camera-and-models.md)
 - [XML Schema, Layers, Styles, Shapes, and Audio](./references/xml-schema-and-layers.md)
-- [Complete CLI (59 Commands) and MCP (60 Tools) Reference](./references/cli-and-mcp-reference.md)
+- [Complete CLI (60 Commands) and MCP (61 Tools) Reference](./references/cli-and-mcp-reference.md)
 - [Study Example XML 1: Velocity Edit + 3-Layer CC + Exclude Shutter](./examples/velocity_edit_study.xml)
 - [Study Example XML 2: Chained 3D Camera + Multi-Null Z-Dolly + Kinetic Typography](./examples/camera3d_kinetic_study.xml)
 
@@ -76,6 +76,7 @@ You must follow these constraints on every scene:
 7. **`amx`-First Rule (No Ad-Hoc Python XML Builders):** Never write custom Python/Pillow/FFmpeg scripts to concatenate raw XML strings, detect beats, trace SVGs, convert fonts, extract palettes, mix audio, or hand-patch `.amproj` ZIPs when `amx` already provides the tool.
    - For small edits (1-5 changes): use `amx layer` / `amx_layer_ops`.
    - For bulk scenes (10-200+ layers, kinetic lyrics, multi-beat cuts): write a declarative JSON ops file and run **`amx batch scene.xml ops.json -o scene.xml`** (or MCP `amx_batch_layer_ops`), using `add-captions`, `add-rig`, `dual-phase`, `set-kfs`, `"save_as"`, and `"$prev"`/`"$var"` references. `amx batch` enforces valid effect IDs, `fillType="color"`, and destination-keyframe easing (`kf[i+1]`) automatically.
+   - For reading/searching large XML files (100+ layers), use **`amx view scene.xml`** (`--at`, `--from`/`--to`, `--find`, `--tag`, `--effect`, `--ids`, `--tree`) or MCP **`amx_view_xml`** instead of dumping thousands of raw XML lines into context.
    - Never hand-patch `.amproj` archives or font URIs with Python; always use `amx pack-project` (and confirm `amx --help` is up-to-date if a machine has an older install).
 
 ## 3. Verified Engine Mechanics and Pitfalls

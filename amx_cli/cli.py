@@ -118,6 +118,7 @@ from .scene_ops import (
     trim_layer_time,
     ungroup_layer,
     update_layer_flags,
+    view_scene_xml,
 )
 from .tracking import track_suite
 from .media_tools import (
@@ -2251,6 +2252,66 @@ def cmd_update(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_view(args: argparse.Namespace) -> int:
+    ids_list = [int(x.strip()) for x in args.ids.split(",") if x.strip()] if args.ids else None
+    res = view_scene_xml(
+        Path(args.scene),
+        at_sec=args.at,
+        from_sec=args.start,
+        to_sec=args.end,
+        find=args.find,
+        tag=args.tag,
+        effect=args.effect,
+        ids=ids_list,
+        tree_mode=bool(args.tree),
+        include_xml=bool(args.xml),
+        limit=args.limit,
+    )
+    if args.json:
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+        return 0
+    print(
+        f"Scene: {res['scene']} | {res['canvas'][0]}x{res['canvas'][1]} @{res['fps']:g}fps | "
+        f"{res['totalTimeMs']}ms | depthOrder={res['depthOrder']} | bg={res['bgcolor']}"
+    )
+    print(
+        f"Layers: {res['matchedLayers']}/{res['totalLayers']} matched (showing {res['shownLayers']})"
+        + (" [truncated; pass --limit]" if res["truncated"] else "")
+        + f" | tags={res['tagCounts']}"
+    )
+    if res["fontsUsed"]:
+        print(f"Fonts : {', '.join(res['fontsUsed'][:10])}")
+    if res["audioFiles"]:
+        print(f"Audio : {', '.join(res['audioFiles'][:6])}")
+    if res["mediaFiles"]:
+        print(f"Media : {', '.join(res['mediaFiles'][:10])}" + (f" (+{len(res['mediaFiles']) - 10})" if len(res["mediaFiles"]) > 10 else ""))
+    if res.get("tree"):
+        print("Hierarchy:")
+        for line in res["tree"]:
+            print("  " + line)
+    else:
+        for l in res["layers"]:
+            p_tag = f" p={l['parent']}" if l.get("parent") is not None else ""
+            g_tag = f" grp={l['groupId']}" if l.get("groupId") is not None else ""
+            d3 = " 3D" if l.get("threeD") else ""
+            hid = " HIDDEN" if l.get("hidden") else ""
+            txt = f' text="{l["text"][:36]}"' if l.get("text") else ""
+            med = f" media={l['media']}" if l.get("media") else ""
+            col = f" col={l['color']}" if l.get("color") else ""
+            fnt = f" sz={l['fontSize']}" if l.get("fontSize") else ""
+            tr_parts = [f"{k}={v}" for k, v in (l.get("transform") or {}).items()]
+            tr_s = f" tr[{', '.join(tr_parts)}]" if tr_parts else ""
+            fx_s = f" fx=[{', '.join(l['effects'])}]" if l.get("effects") else ""
+            print(
+                f"  #{l['id']:4d} <{l['tag']:10s}> [{l['bar']}] {l['startMs']:5d}..{l['endMs']:5d}ms"
+                f"{p_tag}{g_tag}{d3}{hid} '{l['label']}'{txt}{fnt}{col}{med}{tr_s}{fx_s}"
+            )
+            if l.get("xml"):
+                for xline in l["xml"].splitlines():
+                    print("      " + xline)
+    return 0
+
+
 def cmd_batch(args: argparse.Namespace) -> int:
     if args.ops == "-":
         raw = sys.stdin.read()
@@ -2988,6 +3049,21 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-audio", action="store_true", help="Skip beat sync and audio energy checks")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_audit)
+
+    p = sub.add_parser("view", help="Fast filtered XML inspector (by timestamp, range, text/label, tag, effect, IDs, or parent-child tree)")
+    p.add_argument("scene", help="Path to scene .xml")
+    p.add_argument("--at", type=float, default=None, help="Show only layers active at timestamp (seconds)")
+    p.add_argument("--from", dest="start", type=float, default=None, help="Show layers overlapping from this time (seconds)")
+    p.add_argument("--to", dest="end", type=float, default=None, help="Show layers overlapping up to this time (seconds)")
+    p.add_argument("--find", default=None, help="Search substring across label, <content> text, media, font, and effects")
+    p.add_argument("--tag", default=None, help="Filter by tag (text, shape, nullobj, camera, light, model, audio, embedScene)")
+    p.add_argument("--effect", default=None, help="Filter by effect ID substring (e.g. radialblur, tiles)")
+    p.add_argument("--ids", default=None, help="Comma-separated layer IDs to inspect in full (e.g. '101,105,112')")
+    p.add_argument("--tree", action="store_true", help="Display parent-child and <embedScene> hierarchy with timeline bars")
+    p.add_argument("--xml", action="store_true", help="Include raw XML snippet for each matched layer")
+    p.add_argument("--limit", type=int, default=80, help="Max layers to display (default 80)")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_view)
 
     p = sub.add_parser("batch", help="Apply many declarative layer/group/caption/rig/keyflow ops from JSON (or '-' stdin) in one validated pass")
     p.add_argument("scene", help="Input scene .xml")

@@ -115,6 +115,7 @@ from .scene_ops import (
     trim_layer_time,
     ungroup_layer,
     update_layer_flags,
+    view_scene_xml,
 )
 from .tracking import track_suite
 
@@ -1108,6 +1109,27 @@ TOOLS: List[Dict[str, Any]] = [
         },
     },
     {
+        "name": "amx_view_xml",
+        "description": "Fast, token-efficient filtered XML reader for large scenes. Filter by active timestamp (at_sec), time range (from_sec/to_sec), text/label/media search (find), tag, effect ID, multiple layer IDs, or parent-child hierarchy (tree=true) without reading thousands of raw XML lines.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "scene": {"type": "string"},
+                "at_sec": {"type": "number", "description": "Only layers active at this timestamp (seconds)"},
+                "from_sec": {"type": "number"},
+                "to_sec": {"type": "number"},
+                "find": {"type": "string", "description": "Case-insensitive search across label, <content> text, media, font, effects"},
+                "tag": {"type": "string", "description": "Filter by XML tag (text, shape, nullobj, camera, light, model, audio, embedScene)"},
+                "effect": {"type": "string", "description": "Filter by effect ID substring"},
+                "ids": {"type": "array", "items": {"type": "integer"}, "description": "Inspect multiple specific layer IDs (auto-includes XML)"},
+                "tree": {"type": "boolean", "default": False, "description": "Return parent-child + embedScene hierarchy with ASCII timeline bars"},
+                "include_xml": {"type": "boolean", "default": False},
+                "limit": {"type": "integer", "default": 80},
+            },
+            "required": ["scene"],
+        },
+    },
+    {
         "name": "amx_batch_layer_ops",
         "description": "Execute many declarative layer/group/caption/rig/keyflow XML operations in ONE validated call (supports all 23 layer ops + 'group'/'ungroup' + 'set-kfs' + 'dual-phase' + 'add-captions' bulk kinetic typography + 'add-rig', plus 'save_as' variables and '$prev'/'$<var>' references). Prefer this over ad-hoc Python XML builders.",
         "inputSchema": {
@@ -1902,6 +1924,20 @@ def _call_tool(name: str, args: Dict[str, Any]) -> Any:
                 scale_weight=float(args.get("scale_weight", 1.0)), delay_sec=float(args.get("delay_sec", 0.0)),
             )
         raise ValueError(f"Unknown layer action: {act}")
+    if name == "amx_view_xml":
+        return view_scene_xml(
+            Path(args["scene"]),
+            at_sec=float(args["at_sec"]) if args.get("at_sec") is not None else None,
+            from_sec=float(args["from_sec"]) if args.get("from_sec") is not None else None,
+            to_sec=float(args["to_sec"]) if args.get("to_sec") is not None else None,
+            find=args.get("find"),
+            tag=args.get("tag"),
+            effect=args.get("effect"),
+            ids=[int(x) for x in args["ids"]] if args.get("ids") else None,
+            tree_mode=bool(args.get("tree", False)),
+            include_xml=bool(args.get("include_xml", False)),
+            limit=int(args.get("limit", 80)),
+        )
     if name == "amx_batch_layer_ops":
         sc_cur = Path(args["scene"])
         out_final = Path(args.get("out") or sc_cur)

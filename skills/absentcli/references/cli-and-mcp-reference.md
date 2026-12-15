@@ -1,4 +1,4 @@
-# Complete `absentcli` CLI (59 Commands) and MCP (60 Tools) Reference
+# Complete `absentcli` CLI (60 Commands) and MCP (61 Tools) Reference
 
 Global binary: `amx` (Linux/macOS `/usr/local/bin/amx`, Windows `amx.cmd` / `python -m amx_cli`).
 Start the stdio MCP server with `amx mcp`.
@@ -22,6 +22,7 @@ Start the stdio MCP server with `amx mcp`.
 
 | CLI command | MCP tool | Function and key flags |
 | :--- | :--- | :--- |
+| `amx view <scene.xml>` | `amx_view_xml` | Fast, token-efficient filtered XML reader for large scenes: inspect layers by active timestamp (`--at`), range (`--from`/`--to`), text/label/media search (`--find`), `--tag`, `--effect`, multiple `--ids`, or parent-child + `<embedScene>` hierarchy with ASCII timeline bars (`--tree`, `--xml`, `--limit`, `--json`). |
 | `amx layer <action> <scene.xml>` | `amx_layer_ops` | 23 actions: `list`, `inspect`, `add`, `add-fx`, `add-audio-fx`, `set`, `set-kf`, `split`, `duplicate`, `copy-fx`, `copy-style`, `parent`, `parent-weight`, `auto-orient`, `loop`, `motion`, `flip`, `fit`, `crop`, `trim`, `reorder`, `flags`, `delete`. |
 | `amx batch <scene.xml> <ops.json\|->` | `amx_batch_layer_ops` | Execute many declarative layer/group/caption/rig/keyflow XML operations in one validated call (all 23 layer ops + `group`/`ungroup` + `set-kfs` + `dual-phase` + `add-captions` bulk kinetic typography + `add-rig`, plus `save_as` variables and `$prev`/`$<var>` references). Replaces ad-hoc Python XML builders. |
 | `amx group <scene.xml>` | `amx_group_layers` | Wrap `--ids 1,2,3` into an `<embedScene>` (plain, `--mask`, or `--exclude`), or `--ungroup <id>`. |
@@ -110,4 +111,4 @@ Every frame is hashed from its exact scene state, active layers, media mtimes/si
 | `amx font-convert <in.otf>` | `amx_font_convert` | Convert CFF `.otf` or `.woff` fonts into universal TrueType `.ttf` (`fontTools` `cu2qu`). Flags: `-o <out.ttf>`, `--max-err 1.0`. |
 | `amx setup` | `amx_setup_check` | Audit toolchain, native `amx_render` binary, Python AI packages, disk space, or install missing deps (`--core`, `--build-tools`, `--ai`). |
 | `amx update` | *(CLI only)* | Pull latest upstream AbsentMotion changes and incrementally rebuild `amx_render` (`--no-build` skips compile). |
-| `amx mcp` | *(server entrypoint)* | Run the 60-tool stdio MCP server. |
+| `amx mcp` | *(server entrypoint)* | Run the 61-tool stdio MCP server. |

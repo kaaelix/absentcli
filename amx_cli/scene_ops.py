@@ -2261,3 +2261,229 @@ def apply_batch_ops(
         "savedVars": saved_vars,
         "results": results,
     }
+
+
+def _timeline_bar(st: int, et: int, total_ms: int, width: int = 24) -> str:
+    if total_ms <= 0:
+        return "." * width
+    a = max(0, min(width - 1, int(round(st / total_ms * width))))
+    b = max(a + 1, min(width, int(round(et / total_ms * width))))
+    return "".join("#" if a <= i < b else "." for i in range(width))
+
+
+def view_scene_xml(
+    scene_path: Path,
+    at_sec: Optional[float] = None,
+    from_sec: Optional[float] = None,
+    to_sec: Optional[float] = None,
+    find: Optional[str] = None,
+    tag: Optional[str] = None,
+    effect: Optional[str] = None,
+    ids: Optional[List[int]] = None,
+    tree_mode: bool = False,
+    include_xml: bool = False,
+    limit: int = 80,
+) -> Dict[str, Any]:
+    """Fast, token-efficient filtered reader for large AbsentMotion/AM XML scenes."""
+    root = ET.parse(scene_path).getroot()
+    W = int(float(root.attrib.get("width", "1080")))
+    H = int(float(root.attrib.get("height", "1080")))
+    fps = float(root.attrib.get("fps", "30"))
+    total_ms = int(float(root.attrib.get("totalTime", "0")))
+    bgcolor = root.attrib.get("bgcolor", "#ff000000")
+    depth_order = root.attrib.get("depthOrder", "false").lower() == "true"
+
+    all_items: List[Dict[str, Any]] = []
+    tag_counts: Dict[str, int] = {}
+    media_files: List[str] = []
+    audio_files: List[str] = []
+    fonts_used: List[str] = []
+    seen_media, seen_audio, seen_fonts = set(), set(), set()
+
+    def _summarize_transform(el: ET.Element) -> Dict[str, str]:
+        tr = el.find("transform")
+        if tr is None:
+            return {}
+        out: Dict[str, str] = {}
+        for ch in list(tr):
+            kfs = ch.findall("kf")
+            if kfs:
+                v0 = kfs[0].attrib.get("v", "")
+                v1 = kfs[-1].attrib.get("v", "")
+                out[ch.tag] = f"{v0}->{v1} ({len(kfs)}kf)"
+            elif "value" in ch.attrib:
+                out[ch.tag] = ch.attrib["value"]
+        return out
+
+    def walk(container: ET.Element, depth: int, group_id: Optional[int]) -> None:
+        for ch in list(container):
+            if ch.tag not in LAYER_TAGS:
+                continue
+            tag_counts[ch.tag] = tag_counts.get(ch.tag, 0) + 1
+            lid = int(ch.attrib["id"]) if ch.attrib.get("id", "").lstrip("-").isdigit() else 0
+            st = int(float(ch.attrib.get("startTime", "0")))
+            et = int(float(ch.attrib.get("endTime", str(total_ms))))
+            pid_raw = ch.attrib.get("parent", "").strip()
+            pid = int(pid_raw) if pid_raw.lstrip("-").isdigit() else None
+            lbl = ch.attrib.get("label", "")
+            text_val = (ch.findtext("content") or "").strip() if ch.tag == "text" else ""
+            font_val = ch.attrib.get("_fontPath") or ch.attrib.get("font") or ""
+            if font_val and font_val not in seen_fonts:
+                seen_fonts.add(font_val)
+                fonts_used.append(font_val)
+            media = ch.attrib.get("fillImage") or ch.attrib.get("fillVideo") or (ch.attrib.get("src") if ch.tag != "audio" else "") or ""
+            if media and media not in seen_media:
+                seen_media.add(media)
+                media_files.append(media)
+            if ch.tag == "audio":
+                asrc = ch.attrib.get("src", "")
+                if asrc and asrc not in seen_audio:
+                    seen_audio.add(asrc)
+                    audio_files.append(asrc)
+            fc_el = ch.find("fillColor")
+            fill_color = fc_el.attrib.get("value") if fc_el is not None else None
+            effs: List[str] = []
+            for ef in ch.findall("effect"):
+                eid = ef.attrib.get("id", "")
+                if not eid:
+                    continue
+                n_kf = len(ef.findall(".//kf"))
+                effs.append(f"{eid}({n_kf}kf)" if n_kf else eid)
+            aeffs = [ae.attrib.get("type", "") for ae in ch.findall(".//audioEffects/*")]
+
+            entry: Dict[str, Any] = {
+                "id": lid,
+                "tag": ch.tag,
+                "label": lbl,
+                "startMs": st,
+                "endMs": et,
+                "parent": pid,
+                "groupId": group_id,
+                "depth": depth,
+                "blending": ch.attrib.get("blending", "normal"),
+                "threeD": ch.attrib.get("threeD", "").lower() == "true",
+                "hidden": ch.attrib.get("hidden", "").lower() == "true",
+                "bar": _timeline_bar(st, et, total_ms),
+                "transform": _summarize_transform(ch),
+                "effects": effs,
+                "_el": ch,
+            }
+            if text_val:
+                entry["text"] = text_val
+            if ch.tag == "text":
+                entry["font"] = font_val or None
+                entry["fontSize"] = ch.attrib.get("size")
+            if fill_color:
+                entry["color"] = fill_color
+            if media:
+                entry["media"] = media
+            if ch.tag == "audio":
+                entry["media"] = ch.attrib.get("src") or None
+                if aeffs:
+                    entry["audioEffects"] = aeffs
+            all_items.append(entry)
+            if ch.tag == "embedScene":
+                inner = ch.find("scene")
+                if inner is not None:
+                    walk(inner, depth + 1, lid)
+
+    walk(root, 0, None)
+
+    id_set = set(ids) if ids else None
+    at_ms = int(round(at_sec * 1000.0)) if at_sec is not None else None
+    from_ms = int(round(from_sec * 1000.0)) if from_sec is not None else None
+    to_ms = int(round(to_sec * 1000.0)) if to_sec is not None else None
+    find_q = (find or "").strip().lower()
+    tag_q = (tag or "").strip().lower()
+    eff_q = (effect or "").strip().lower()
+
+    matched: List[Dict[str, Any]] = []
+    for it in all_items:
+        if id_set is not None and it["id"] not in id_set:
+            continue
+        if at_ms is not None and not (it["startMs"] <= at_ms < it["endMs"] or (at_ms == total_ms and it["endMs"] == total_ms)):
+            continue
+        if from_ms is not None and it["endMs"] <= from_ms:
+            continue
+        if to_ms is not None and it["startMs"] >= to_ms:
+            continue
+        if tag_q and it["tag"].lower() != tag_q:
+            continue
+        if eff_q and not any(eff_q in e.lower() for e in it["effects"]):
+            continue
+        if find_q:
+            hay = " ".join([
+                str(it["id"]), it["label"], it.get("text", ""), it.get("font") or "",
+                it.get("media") or "", " ".join(it["effects"]),
+            ]).lower()
+            if find_q not in hay:
+                continue
+        matched.append(it)
+
+    # Optional parent-child tree ordering
+    tree_lines: Optional[List[str]] = None
+    if tree_mode:
+        matched_by_id = {it["id"]: it for it in matched}
+        children: Dict[Optional[int], List[Dict[str, Any]]] = {}
+        for it in matched:
+            p_key = it["parent"] if it["parent"] in matched_by_id else (it["groupId"] if it["groupId"] in matched_by_id else None)
+            children.setdefault(p_key, []).append(it)
+        ordered: List[Dict[str, Any]] = []
+        tree_lines = []
+        visited = set()
+
+        def emit(node: Dict[str, Any], indent: int) -> None:
+            if node["id"] in visited:
+                return
+            visited.add(node["id"])
+            ordered.append(node)
+            pfx = "  " * indent + ("|- " if indent > 0 else "")
+            extra = f' "{node["text"][:28]}"' if node.get("text") else (f" [{node['media']}]" if node.get("media") else "")
+            fx_tag = f" fx={len(node['effects'])}" if node["effects"] else ""
+            tree_lines.append(
+                f"{pfx}#{node['id']} <{node['tag']}> '{node['label']}' [{node['bar']}] "
+                f"{node['startMs']}..{node['endMs']}ms{extra}{fx_tag}"
+            )
+            for ch in children.get(node["id"], []):
+                emit(ch, indent + 1)
+
+        for root_node in children.get(None, []):
+            emit(root_node, 0)
+        for it in matched:
+            if it["id"] not in visited:
+                emit(it, 0)
+        matched = ordered
+
+    truncated = len(matched) > limit
+    shown = matched[:max(1, int(limit))]
+    want_xml = include_xml or (id_set is not None)
+    clean_layers: List[Dict[str, Any]] = []
+    for it in shown:
+        el = it.pop("_el")
+        if want_xml:
+            el_copy = copy.deepcopy(el)
+            if hasattr(ET, "indent"):
+                ET.indent(el_copy, space="  ")
+            it["xml"] = ET.tostring(el_copy, encoding="unicode")
+        clean_layers.append(it)
+    for it in matched[len(shown):]:
+        it.pop("_el", None)
+
+    return {
+        "scene": str(scene_path),
+        "canvas": [W, H],
+        "fps": fps,
+        "totalTimeMs": total_ms,
+        "bgcolor": bgcolor,
+        "depthOrder": depth_order,
+        "totalLayers": len(all_items),
+        "matchedLayers": len(matched),
+        "shownLayers": len(clean_layers),
+        "truncated": truncated,
+        "tagCounts": tag_counts,
+        "mediaFiles": media_files,
+        "audioFiles": audio_files,
+        "fontsUsed": fonts_used,
+        "tree": tree_lines[:max(1, int(limit))] if tree_lines is not None else None,
+        "layers": clean_layers,
+    }
