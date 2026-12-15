@@ -27,7 +27,38 @@ Read the specialized reference files before writing complex XML or choosing para
 - [Study Example XML 1: Velocity Edit + 3-Layer CC + Exclude Shutter](./examples/velocity_edit_study.xml)
 - [Study Example XML 2: Chained 3D Camera + Multi-Null Z-Dolly + Kinetic Typography](./examples/camera3d_kinetic_study.xml)
 
-## 1. Hard Effect Allowlist Rule (Mandatory)
+## 1. Collaborative Discovery, Uncertainty Gate, and Step-by-Step User Audit (Mandatory)
+
+Follow this human-in-the-loop workflow on every new edit or redesign unless the user explicitly tells you to skip directly to a finished render:
+
+1. **Deep Brainstorming Before Writing Any XML:**
+   Do not jump straight into generating a full `scene.xml` from a broad or open prompt. Run focused discovery rounds (3-5 sharp questions per round, drilling down to root creative decisions) until the brief is concrete:
+   - Goal, target platform, aspect ratio, FPS, and total duration.
+   - Visual direction and references (mood, typography style, font pairing, color palette, CC look, 2D vs 3D camera depth).
+   - Audio, pacing, and beat structure (track, drops, lyrics, subtle vs punchy cuts, SFX style).
+   - Scene-by-scene outline (intro, build, drop, outro) and which assets the user supplies vs which to fetch (`amx asset-search`, `amx svg-search`, `amx sfx-search`, `amx fonts --online`).
+   Keep the dialogue going from initial concept through every review stage until the final delivery is approved.
+
+2. **Uncertainty Gate (Do Not Guess Into Generic Output):**
+   If key creative or technical choices remain unclear (style, font, palette, transition feel, framing, or timing) and pushing forward would force assumptions that produce generic, templated output, **stop and state your doubt plainly**. Tell the user exactly which decisions are missing, why guessing risks weak output, and offer 2-3 concrete options to unblock the next step.
+
+3. **User Override ("Just Proceed / Finish It"):**
+   If the user explicitly instructs you to continue without more questions (for example, *"just finish it"*, *"your call"*, *"go straight to the end"*), stop asking immediately. Lock concrete, non-generic choices grounded in `amx beats` and `amx palette`, briefly state the locked direction, and execute cleanly to completion.
+
+4. **One-by-One Review and Fast 3-5s Low-Res Draft Audits:**
+   Never build an entire 20-30s timeline in the dark and hand over a single final MP4. Present outputs one milestone at a time so the user can audit and steer each part:
+   - **Stage A (Styleframe / Lookdev):** Render 1-2 key frames (`amx still` with `--guides`) to review typography, composition, palette, and CC before animating the full timeline.
+   - **Stage B (Fast 3-5s Low-Res Motion & Transition Drafts):** Static contact sheets (`amx sheet`) check layout, but cannot convey Keyflow curve snap, overshoot, transition feel, or beat/SFX sync. For each key transition or 3-5 second segment, render a fast low-resolution proxy MP4 (`480p`/`540p`, `24-30fps`, `--fast-blur`, `--crf 28`, `--preset ultrafast`, keeping audio enabled) so the user can judge the motion and effects within seconds:
+     ```bash
+     # Fast 3-5s proxy draft with audio (match aspect: 540x540 1:1, 480x854 9:16, 854x480 16:9, 640x480 4:3)
+     amx render scene.xml --from 0 --to 4.5 --width 540 --height 540 --fps 24 \
+       --fast-blur --crf 28 --preset ultrafast --workers 2 --media-dir ./assets -o draft_cut1.mp4
+     ```
+     Because the Smart Render Cache hashes resolution and `--fast-blur`, low-res drafts never pollute final 1080p cache entries. Ask the user directly whether the transition effect, speed, and feel work before moving to the next segment.
+   - **Stage C (Full-Timeline Technical & Visual Audit):** Run `amx audit scene.xml --media-dir ./assets --visual -o qa_audit.png`, show findings and fixes, and confirm everything is clean.
+   - **Stage D (Final Full-Quality Render & Packaging):** Render at full target resolution and FPS (without `--fast-blur`) and package `.amproj` only after the user approves the reviewed drafts.
+
+## 2. Hard Effect Allowlist Rule (Mandatory)
 
 You must follow these constraints on every scene:
 
@@ -43,7 +74,7 @@ You must follow these constraints on every scene:
 5. **External `.abmfx` effect packs** require bundling via `amx pack-load <pack.abmfx> -o extra.txt` and passing `--extra-effects extra.txt` at render time. Without `--extra-effects`, only the 251 built-in effects exist.
 6. **Always run `amx validate <scene.xml> --media-dir <assets_dir>`** after editing XML and before rendering.
 
-## 2. Verified Engine Mechanics and Pitfalls
+## 3. Verified Engine Mechanics and Pitfalls
 
 - **Millisecond timeline, normalized keyframes:** `<scene totalTime>`, layer `startTime`/`endTime`/`inTime`/`outTime`, and `<bookmark t>` use milliseconds. Every `<kf t="...">` uses normalized `0.0..1.0` time inside its own layer duration: `t = (ms - startTime) / (endTime - startTime)`.
 - **Shape `size` is half-extents:** on `.rect` and `.roundrect`, `<property name="size" type="vec2" value="hw,hh"/>` is half-width and half-height. Full frame on `1080x1080` is `size="540.0,540.0"` at `location="540.0,540.0,0.0"`.
@@ -57,7 +88,7 @@ You must follow these constraints on every scene:
 - **Color format:** 8-digit ARGB hex `#AARRGGBB` (`#ffffffff` = opaque white, `#ff000000` = opaque black).
 - **Draw order:** XML document order renders bottom-to-top; later elements draw on top of earlier ones.
 
-## 3. Keyflow Discipline
+## 4. Keyflow Discipline
 
 Full specification lives in [keyflow-and-motion.md](./references/keyflow-and-motion.md). Follow three rules for smooth cuts:
 
@@ -65,7 +96,7 @@ Full specification lives in [keyflow-and-motion.md](./references/keyflow-and-mot
 2. **Place `e="..."` on the destination keyframe (`kf[i+1]`).** AbsentMotion's `scene.cpp` evaluates `Ease(b.easing, ...)` for the segment from `kf[i]` to `kf[i+1]`. An `e="..."` attribute on `kf[0]` is ignored during `[t0, t1]`.
 3. **Decouple motion with `<nullobj>` rigs.** Put global sway on a root Null, beat transitions on child Nulls, and framing on media layers (`amx rig --type velocity|camera3d`).
 
-## 4. Clean CC, Effect Restraint, and Creative Freedom
+## 5. Clean CC, Effect Restraint, and Creative Freedom
 
 Full CC patterns and original direction workflow live in [cc-and-creative-craft.md](./references/cc-and-creative-craft.md).
 
@@ -75,7 +106,7 @@ Full CC patterns and original direction workflow live in [cc-and-creative-craft.
 - **Avoid idle heavy SkSL:** do not attach `absent.chromaticzoomblur` to long static holds at `amount="0.0"`, because CPU SkSL still evaluates the shader per frame.
 - **Exercise creative direction on open briefs:** when the user provides a mood, track, or photos without a strict reference, run `amx beats` (to read `dropsMs` and `intro`/`build`/`drop`/`outro` energy sections) and `amx palette <photo>` (to derive source-matched `#AARRGGBB` CC/text colors with verified WCAG contrast instead of guessing generic colors), search free Google Fonts (`amx fonts --online`), free SVGs (`amx svg-search`), editor-grade CC0 textures/HDRIs/wallpapers (`amx asset-search`), and free transition SFX (`amx sfx-search`), then inspect and refine using `amx still` / `amx sheet`.
 
-## 5. Standard Workflows
+## 6. Standard Workflows
 
 ### Create a Project From a Folder of Media
 ```bash
@@ -140,7 +171,7 @@ amx export-am scene.xml -o scene_am_official.xml --amproj project_am_official.am
 amx unpack-project project.amproj -o ./unpacked_project
 ```
 
-## 6. Verification Checklist
+## 7. Verification Checklist
 
 Before delivering any edited scene or final video:
 
