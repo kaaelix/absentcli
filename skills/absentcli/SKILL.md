@@ -130,8 +130,12 @@ amx layer add-fx ./my_project/scene.xml -o ./my_project/scene.xml --id 101 --eff
 amx layer set-kf ./my_project/scene.xml -o ./my_project/scene.xml --id 101 --prop scale --t 0.5 --value 1.15,1.15 --easing "cubicBezier 0.0 0.58 0.31 1.0"
 amx layer add-audio-fx ./my_project/scene.xml -o ./my_project/scene.xml --id 900 --effect bassboost --params amount=6,freq=110
 
-# Bulk declarative build (50-200+ layers in one validated command, zero raw XML)
-amx batch ./my_project/scene.xml ops.json -o ./my_project/scene.xml
+# Bulk declarative build from scratch (50-200+ layers, validated, 1 atomic write, zero raw XML)
+amx batch ./my_project/scene.xml ops.json --init --validate --media-dir ./my_project/assets
+# Test ops safely without writing disk, or inspect exact JSON keys for any of the 40 batch actions
+amx batch ./my_project/scene.xml ops.json --dry-run --validate
+amx batch --list-actions
+amx batch --schema add-rig
 ```
 
 ### Closed-Loop Full-Timeline Audit, Motion Kinematics, and Visual QA Before Final Render

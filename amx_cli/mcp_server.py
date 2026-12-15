@@ -1137,15 +1137,20 @@ TOOLS: List[Dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "scene": {"type": "string"},
+                "scene": {"type": "string", "description": "Scene .xml path (auto-initialized if missing with init=true or first op set-scene)"},
                 "out": {"type": "string"},
                 "ops": {
                     "type": "array",
                     "items": {"type": "object"},
-                    "description": "Ordered list of ops, e.g. [{'action':'add','kind':'null','save_as':'rig'},{'action':'add-captions','parent_id':'$rig','items':[...]},{'action':'add-rig','rig_type':'camera3d','sequence':['crane-up','vertigo']}]",
+                    "description": "Ordered list of ops, e.g. [{'action':'set-scene','width':1080,'height':1920},{'action':'add','kind':'null','save_as':'rig'},{'action':'add-captions','parent_id':'$rig','items':[...]}]",
                 },
+                "init": {"type": "boolean", "default": False, "description": "Create a fresh scene from scratch without needing scene-init first"},
+                "dry_run": {"type": "boolean", "default": False, "description": "Validate and execute all ops in memory without writing to disk"},
+                "validate": {"type": "boolean", "default": False, "description": "Automatically run amx validate after batch execution"},
+                "media_dir": {"type": "string", "description": "Optional media directory when validate=true"},
+                "list_actions": {"type": "boolean", "default": False, "description": "Return all supported batch actions and their JSON schemas without editing any file"},
+                "schema_action": {"type": "string", "description": "Return exact JSON schema & example for one batch action (e.g. 'add-rig', 'link', 'set-material')"},
             },
-            "required": ["scene", "ops"],
         },
     },
     {
@@ -1943,10 +1948,23 @@ def _call_tool(name: str, args: Dict[str, Any]) -> Any:
             limit=int(args.get("limit", 80)),
         )
     if name == "amx_batch_layer_ops":
+        from .scene_ops import get_batch_schema
+        if args.get("list_actions"):
+            return get_batch_schema()
+        if args.get("schema_action"):
+            return get_batch_schema(str(args["schema_action"]))
         sc_cur = Path(args["scene"])
         out_final = Path(args.get("out") or sc_cur)
         ops = args.get("ops") or []
-        return apply_batch_ops(sc_cur, out_final, ops)
+        return apply_batch_ops(
+            sc_cur,
+            out_final,
+            ops,
+            dry_run=bool(args.get("dry_run", False)),
+            init=bool(args.get("init", False)),
+            validate=bool(args.get("validate", False)),
+            media_dir=Path(args["media_dir"]) if args.get("media_dir") else None,
+        )
     if name == "amx_element":
         act = str(args["action"])
         if act == "list":

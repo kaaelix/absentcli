@@ -2333,6 +2333,41 @@ def cmd_view(args: argparse.Namespace) -> int:
 
 
 def cmd_batch(args: argparse.Namespace) -> int:
+    from .scene_ops import get_batch_schema
+
+    if getattr(args, "list_actions", False):
+        info = get_batch_schema()
+        if args.json:
+            print(json.dumps(info, indent=2))
+        else:
+            print(f"amx batch actions ({info['count']} total):")
+            for name, meta in info["actions"].items():
+                req = ", ".join(meta["required"]) if meta["required"] else "-"
+                print(f"  {name:16s} req=[{req}]  {meta['desc']}")
+        return 0
+
+    schema_q = getattr(args, "schema", None)
+    if schema_q is not None:
+        info = get_batch_schema(None if schema_q == "__ALL__" else schema_q)
+        if args.json:
+            print(json.dumps(info, indent=2))
+        elif "action" in info:
+            print(f"Action: {info['action']}")
+            print(f"  Desc:     {info['desc']}")
+            print(f"  Required: {', '.join(info['required']) or '(none)'}")
+            print(f"  Optional: {', '.join(info['optional']) or '(none)'}")
+            print(f"  Example:  {json.dumps(info['example'])}")
+        else:
+            for name, meta in info["actions"].items():
+                print(f"\n[{name}] {meta['desc']}")
+                print(f"  required: {', '.join(meta['required']) or '(none)'}")
+                print(f"  optional: {', '.join(meta['optional']) or '(none)'}")
+                print(f"  example:  {json.dumps(meta['example'])}")
+        return 0
+
+    if not args.scene or not args.ops:
+        raise ValueError("Usage: amx batch <scene.xml> <ops.json|-> [-o out.xml] [--init] [--dry-run] [--validate] (or --list-actions / --schema [action])")
+
     if args.ops == "-":
         raw = sys.stdin.read()
     else:
@@ -2343,13 +2378,31 @@ def cmd_batch(args: argparse.Namespace) -> int:
         raise ValueError("Batch JSON must be a non-empty list of op objects or {\"ops\": [...]}.")
     scene_p = Path(args.scene)
     out_p = Path(args.out) if args.out else scene_p
-    res = apply_batch_ops(scene_p, out_p, ops)
+    res = apply_batch_ops(
+        scene_p,
+        out_p,
+        ops,
+        dry_run=bool(getattr(args, "dry_run", False)),
+        init=bool(getattr(args, "init", False)),
+        validate=bool(getattr(args, "validate", False)),
+        media_dir=Path(args.media_dir) if getattr(args, "media_dir", None) else None,
+    )
     if args.json:
         print(json.dumps(res, indent=2))
     else:
         vars_tag = f", vars={res['savedVars']}" if res.get("savedVars") else ""
-        print(f"Batch complete: {res['opsExecuted']} op(s) applied -> {res['scene']} (lastId={res['lastId']}{vars_tag})")
-    return 0
+        mode_tag = " [DRY-RUN]" if res.get("dryRun") else ""
+        init_tag = " [INIT]" if res.get("initialized") else ""
+        print(f"Batch complete{mode_tag}{init_tag}: {res['opsExecuted']} op(s) -> {res['scene']} (lastId={res['lastId']}{vars_tag})")
+        if res.get("validation"):
+            v = res["validation"]
+            status = "PASS" if v["ok"] else f"FAIL ({len(v['errors'])} errors)"
+            print(f"  Validation: {status} ({len(v['warnings'])} warnings)")
+            for e in v["errors"]:
+                print(f"    [X] {e}", file=sys.stderr)
+            for w in v["warnings"]:
+                print(f"    [!] {w}")
+    return 0 if res.get("ok", True) else 1
 
 
 def cmd_mcp(_args: argparse.Namespace) -> int:
@@ -3092,10 +3145,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_view)
 
-    p = sub.add_parser("batch", help="Apply many declarative layer/group/caption/rig/keyflow ops from JSON (or '-' stdin) in one validated pass")
-    p.add_argument("scene", help="Input scene .xml")
-    p.add_argument("ops", help="JSON file containing [...] or {\"ops\": [...]}, or '-' to read from stdin")
+    p = sub.add_parser("batch", help="Apply many declarative scene/layer/group/caption/rig/keyflow ops from JSON (or '-' stdin) in one atomic pass")
+    p.add_argument("scene", nargs="?", default=None, help="Input scene .xml (auto-initialized if missing with --init or first op set-scene)")
+    p.add_argument("ops", nargs="?", default=None, help="JSON file containing [...] or {\"ops\": [...]}, or '-' to read from stdin")
     p.add_argument("-o", "--out", default=None, help="Output scene .xml (defaults to in-place update)")
+    p.add_argument("--init", action="store_true", help="Create a fresh scene in memory without needing amx scene-init first")
+    p.add_argument("--dry-run", action="store_true", help="Run and verify all ops in memory without writing XML to disk")
+    p.add_argument("--validate", action="store_true", help="Automatically run amx validate after batch execution")
+    p.add_argument("--media-dir", default=None, help="Optional media directory passed to --validate")
+    p.add_argument("--list-actions", action="store_true", help="Print all supported batch actions and required keys")
+    p.add_argument("--schema", nargs="?", const="__ALL__", default=None, metavar="ACTION", help="Print exact JSON schema and example for one action or all actions")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_batch)
 

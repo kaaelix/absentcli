@@ -2165,6 +2165,8 @@ def _add_captions_bulk(scene_path: Path, out_path: Path, op: Dict[str, Any]) -> 
     tree = _load_tree(scene_path)
     root = tree.getroot()
     used = _all_ids(root)
+    group_id = int(op["group_id"]) if op.get("group_id") is not None else None
+    target_container = _resolve_target_container(root, group_id)
     w = float(root.attrib.get("width", "1080"))
     h = float(root.attrib.get("height", "1080"))
     total_ms = int(float(root.attrib.get("totalTime", "10000")))
@@ -2225,7 +2227,7 @@ def _add_captions_bulk(scene_path: Path, out_path: Path, op: Dict[str, Any]) -> 
         if bg_c:
             bg_id = _next_id(used)
             bg_el = ET.SubElement(
-                root,
+                target_container,
                 "shape",
                 {
                     "id": str(bg_id),
@@ -2261,7 +2263,7 @@ def _add_captions_bulk(scene_path: Path, out_path: Path, op: Dict[str, Any]) -> 
                     attrs["_fontPath"] = font
                 else:
                     attrs["font"] = font
-            t_el = ET.SubElement(root, "text", attrs)
+            t_el = ET.SubElement(target_container, "text", attrs)
             c_el = ET.SubElement(t_el, "content")
             c_el.text = text_val
             ET.SubElement(t_el, "fillColor", {"value": str(item.get("outline_color", def_outline_color)) if is_outline else color})
@@ -2971,16 +2973,290 @@ def _add_svg_or_path_in_tree(tree: ET.ElementTree, op: Dict[str, Any]) -> Dict[s
     return {"action": "add-svg", "id": nid, "tag": el.tag, "label": el.attrib.get("label", "")}
 
 
+BATCH_ACTION_SCHEMAS: Dict[str, Dict[str, Any]] = {
+    "set-scene": {
+        "desc": "Update root <scene> attributes (auto-initializes scene if file does not exist).",
+        "required": [],
+        "optional": ["title", "bgcolor", "bg", "totalTime", "total_time", "dur", "width", "height", "exportWidth", "exportHeight", "fps", "depthOrder", "depthSort", "precompose"],
+        "example": {"action": "set-scene", "title": "My Edit", "width": 1080, "height": 1920, "fps": 30, "dur": 10.0, "bgcolor": "#0b0d18", "depthOrder": True},
+    },
+    "add-bookmarks": {
+        "desc": "Add <bookmark t='...'/> beat markers to root <scene>.",
+        "required": ["times_ms | times_sec"],
+        "optional": ["clear"],
+        "example": {"action": "add-bookmarks", "times_sec": [0.5, 1.0, 1.5], "clear": True},
+    },
+    "add": {
+        "desc": "Add a layer (shape, text, image, video, null, camera, audio, model, light) with inline transform, style, typography, camera fog/focus-blur, model materials, and effects.",
+        "required": ["kind"],
+        "optional": [
+            "id", "label", "start_ms", "end_ms", "parent_id", "group_id", "insert_index", "blending", "three_d", "save_as",
+            "src", "text", "shape", "color", "size", "align", "wrapWidth", "font", "font_path", "font_family", "font_size",
+            "font_weight", "font_italic", "font_axes", "font_variation", "letter_spacing", "line_spacing", "path_layer", "text_metrics",
+            "mix_pieces", "noise_id", "blend_source", "pose", "materials",
+            "x", "y", "z", "scale", "rotation", "opacity", "pivot", "tilt", "pitch", "yaw", "skew",
+            "corner_radius", "fill_type", "fill_color", "gradient", "stroke_color", "stroke_width", "border_color", "border_width", "borders", "shadow",
+            "fov", "camera_type", "fog", "focus_blur", "gain", "fade_in_ms", "fade_out_ms", "keep_pitch", "speed", "inTime", "outTime", "effects",
+        ],
+        "example": {"action": "add", "kind": "text", "text": "HELLO", "font_size": 28, "color": "#ffffff", "x": 540, "y": 540, "scale": 1.1, "opacity": 0.95, "save_as": "title"},
+    },
+    "add-path": {
+        "desc": "Insert a custom SVG vector path (single 'd' or multi-'contours' with 'fill_rule') or external '.svg' file (alias: add-svg).",
+        "required": ["d | path_data | contours | svg"],
+        "optional": [
+            "id", "label", "start_ms", "end_ms", "parent_id", "group_id", "blending", "three_d", "closed", "fill_rule", "save_as",
+            "x", "y", "z", "scale", "rotation", "opacity", "pivot", "tilt", "skew",
+            "color", "fill_color", "fill_type", "gradient", "stroke_color", "stroke_width", "border_color", "border_width", "borders", "shadow", "effects",
+        ],
+        "example": {"action": "add-path", "label": "Ring", "d": "M -100 0 A 100 100 0 1 0 100 0 Z", "closed": True, "stroke_color": "#38bdf8", "stroke_width": 6, "save_as": "ring"},
+    },
+    "add-svg": {
+        "desc": "Alias of 'add-path' for importing an external .svg file or inline SVG path.",
+        "required": ["svg | d"],
+        "optional": ["label", "start_ms", "end_ms", "parent_id", "group_id", "x", "y", "z", "scale", "rotation", "opacity", "pivot", "tilt", "effects", "save_as"],
+        "example": {"action": "add-svg", "svg": "assets/icon.svg", "group_id": "$card", "scale": 0.6, "save_as": "ico"},
+    },
+    "add-morph": {
+        "desc": "Insert a native <knot> keyframed vector Shape Morph layer between 2 built-in shapes or .svg files.",
+        "required": ["shape_a", "shape_b"],
+        "optional": ["id", "label", "start_ms", "end_ms", "dur", "radius", "knots", "keyflow", "color", "pingpong", "parent_id", "group_id", "x", "y", "z", "scale", "rotation", "opacity", "effects", "save_as"],
+        "example": {"action": "add-morph", "shape_a": "circle", "shape_b": "star", "knots": 16, "radius": 220, "color": "#facc15", "pingpong": True, "save_as": "morph"},
+    },
+    "add-captions": {
+        "desc": "Bulk-create kinetic typography/lyric layers with optional 2-layer crisp outline, motion presets, and validated effects.",
+        "required": ["items | lyrics_file"],
+        "optional": ["parent_id", "group_id", "font", "font_size", "color", "align", "wrap_width", "x", "y", "z", "three_d", "motion", "keyflow", "dur_frac", "outline_color", "outline_width", "bg_color", "effects", "save_as"],
+        "example": {"action": "add-captions", "font": "assets/Bold.ttf", "font_size": 24, "motion": "pop-in", "items": [{"start_ms": 0, "end_ms": 1000, "text": "LINE ONE"}]},
+    },
+    "add-rig": {
+        "desc": "Insert a Multi-Null 3D Camera Rig ('camera3d') or 2-Level Velocity Null Rig ('velocity'); save_as exposes dotted sub-IDs ($rig.cam, $rig.root, $rig.last, $vel.beat0).",
+        "required": [],
+        "optional": ["rig_type", "move", "sequence", "waypoints", "dur", "fov", "camera_z", "preset", "shake_mode", "with_focus_blur", "rack_focus", "focus_blur", "fog", "focus_strength", "focus_dof", "focus_distance", "fog_color", "fog_near", "fog_far", "beats_ms", "base_id", "save_as"],
+        "example": {"action": "add-rig", "rig_type": "camera3d", "sequence": ["crane-up", "vertigo"], "fog": {"color": "#0b0d18", "near_z": 1200, "far_z": 4200}, "save_as": "rig"},
+    },
+    "style": {
+        "desc": "Apply visual styles (corner_radius, gradient, path-stroke, border/borders, shadow) or camera blocks (fog, focus_blur, fov) to an existing layer.",
+        "required": ["id"],
+        "optional": ["corner_radius", "fill_type", "fill_color", "gradient", "stroke_color", "stroke_width", "stroke_direction", "stroke_cap", "stroke_join", "border_color", "border_width", "border_append", "borders", "shadow", "fog", "focus_blur", "fov"],
+        "example": {"action": "style", "id": "$card", "corner_radius": 24, "shadow": {"color": "#000000", "size": 28, "opacity": 0.6}},
+    },
+    "set": {
+        "desc": "Set any static property on a layer: transform, text/typography attr, fillColor, camera fog/focus-blur, style sub-prop (path-stroke/border/shadow), or effect param (with optional effect_index).",
+        "required": ["id", "prop", "value"],
+        "optional": ["effect", "effect_index", "prop_type"],
+        "example": {"action": "set", "id": "$rig.cam", "prop": "fog.far-z", "value": "4500.0"},
+    },
+    "set-kf": {
+        "desc": "Add or update one normalized keyframe <kf t='0..1' v='...' e='...'/> on any transform, camera, style, or effect property.",
+        "required": ["id", "prop", "t", "value"],
+        "optional": ["easing", "e", "effect", "effect_index", "prop_type", "clear"],
+        "example": {"action": "set-kf", "id": "$title", "prop": "scale", "t": 0.4, "value": "1.15,1.15", "easing": "silk:arrive"},
+    },
+    "set-kfs": {
+        "desc": "Set multiple sorted keyframes in one op (auto-fixes kf[0] easing onto kf[1]).",
+        "required": ["id", "prop", "keys"],
+        "optional": ["effect", "effect_index", "prop_type", "clear"],
+        "example": {"action": "set-kfs", "id": "$title", "prop": "opacity", "keys": [{"t": 0.0, "v": "0"}, {"t": 0.3, "v": "1", "easing": "silk:arrive"}]},
+    },
+    "dual-phase": {
+        "desc": "Generate a 3-keyframe mirrored Keyflow Dual-Phase curve (in_peak -> mid -> out_peak) with exact arrive/depart bezier mirror.",
+        "required": ["id", "prop", "in_peak", "mid", "out_peak"],
+        "optional": ["preset", "bezier", "mid_t", "effect", "effect_index", "prop_type"],
+        "example": {"action": "dual-phase", "id": "$clip", "prop": "scale", "in_peak": "1.35,1.35", "mid": "1.0,1.0", "out_peak": "1.35,1.35", "preset": "whip"},
+    },
+    "add-fx": {
+        "desc": "Attach any of the 251 validated AbsentMotion effects (or AM alias) to a layer.",
+        "required": ["id", "effect"],
+        "optional": ["params", "hidden", "locally_applied", "apply_to_children"],
+        "example": {"action": "add-fx", "id": "$clip", "effect": "absent.radialblur", "params": {"zoom": "0.18", "style": "1"}},
+    },
+    "remove-fx": {
+        "desc": "Remove one (by effect_index) or all matching <effect> elements from a layer.",
+        "required": ["id", "effect"],
+        "optional": ["effect_index", "all"],
+        "example": {"action": "remove-fx", "id": "$clip", "effect": "absent.oscillate", "effect_index": 1},
+    },
+    "fx-flags": {
+        "desc": "Toggle hidden, locallyApplied, or applyToChildren attributes on an existing effect (alias: toggle-fx).",
+        "required": ["id", "effect"],
+        "optional": ["effect_index", "hidden", "locally_applied", "apply_to_children"],
+        "example": {"action": "fx-flags", "id": "$clip", "effect": "absent.oscillate", "effect_index": 0, "apply_to_children": True},
+    },
+    "add-audio-fx": {
+        "desc": "Attach one of 13 native <audioEffects> DSP processors (eq, lowpass, highpass, reverb, echo, compressor, gate, bassboost, etc.) to an <audio> layer.",
+        "required": ["id", "effect"],
+        "optional": ["params"],
+        "example": {"action": "add-audio-fx", "id": "$bgm", "effect": "bassboost", "params": {"amount": "6", "freq": "110"}},
+    },
+    "remove-audio-fx": {
+        "desc": "Remove one (by fx_index) or all matching DSP <fx> nodes from an <audio> layer.",
+        "required": ["id", "effect"],
+        "optional": ["fx_index", "all"],
+        "example": {"action": "remove-audio-fx", "id": "$bgm", "effect": "reverb"},
+    },
+    "set-material": {
+        "desc": "Set or remove <material index='N' picture='...' tint='#AARRGGBB'/> overrides on a 3D <model> layer.",
+        "required": ["id"],
+        "optional": ["index", "picture", "texture", "tint", "remove", "materials"],
+        "example": {"action": "set-material", "id": "$mesh", "index": 0, "picture": "assets/albedo.png", "tint": "#ffffff"},
+    },
+    "link": {
+        "desc": "Attach a native <valueLink> driving a layer property from another layer's transform or effect property.",
+        "required": ["id", "prop", "source_id"],
+        "optional": ["source_prop", "source_kind", "source_effect", "component", "source_component", "multiply", "add", "delay", "fallback", "effect", "effect_index", "prop_type"],
+        "example": {"action": "link", "id": "$glow", "prop": "scale", "source_id": "$driver", "source_prop": "scale", "multiply": 1.2},
+    },
+    "unlink": {
+        "desc": "Remove <valueLink> bindings from a layer property (all or a specific component).",
+        "required": ["id", "prop"],
+        "optional": ["component", "effect", "effect_index"],
+        "example": {"action": "unlink", "id": "$glow", "prop": "scale"},
+    },
+    "speedramp": {
+        "desc": "Attach integrated smooth speed-ramp <frame> keyframes (and optional retime mode) to an <embedScene> group.",
+        "required": ["id", "keys"],
+        "optional": ["dur", "fps", "samples", "start_frame", "retime", "inTime", "retimeLength"],
+        "example": {"action": "speedramp", "id": "$grp", "keys": "0:3.5,0.25:0.25,0.75:0.3,1.0:3.5", "retime": "frame"},
+    },
+    "group": {
+        "desc": "Wrap multiple layer IDs into an <embedScene> group (mode: group | mask | exclude).",
+        "required": ["ids"],
+        "optional": ["layer_ids", "mode", "label", "save_as"],
+        "example": {"action": "group", "ids": ["$bg", "$title"], "label": "Card Group", "save_as": "card"},
+    },
+    "ungroup": {
+        "desc": "Flatten an <embedScene> group back into the parent scene.",
+        "required": ["id | ungroup_id"],
+        "optional": [],
+        "example": {"action": "ungroup", "id": "$card"},
+    },
+    "split": {
+        "desc": "Split a layer into two layers at at_ms.",
+        "required": ["id", "at_ms"],
+        "optional": ["save_as"],
+        "example": {"action": "split", "id": "$clip", "at_ms": 2500, "save_as": "clip_right"},
+    },
+    "duplicate": {
+        "desc": "Duplicate a layer (with optional time offset_ms).",
+        "required": ["id"],
+        "optional": ["offset_ms", "save_as"],
+        "example": {"action": "duplicate", "id": "$card", "offset_ms": 500, "save_as": "card2"},
+    },
+    "copy-fx": {
+        "desc": "Copy all effects from from_id to a list of to_ids.",
+        "required": ["from_id", "to_ids"],
+        "optional": ["replace"],
+        "example": {"action": "copy-fx", "from_id": "$cc", "to_ids": ["$c1", "$c2"]},
+    },
+    "copy-style": {
+        "desc": "Copy fill/border/shadow/stroke styles from from_id to to_ids.",
+        "required": ["from_id", "to_ids"],
+        "optional": [],
+        "example": {"action": "copy-style", "from_id": "$card1", "to_ids": ["$card2"]},
+    },
+    "parent": {
+        "desc": "Set or clear parent_id (and optional clipping_mask) on a layer.",
+        "required": ["id"],
+        "optional": ["parent_id", "clipping_mask"],
+        "example": {"action": "parent", "id": "$title", "parent_id": "$rig.last"},
+    },
+    "parent-weight": {
+        "desc": "Attach a weighted/delayed absent.parenthelper link to a parent layer.",
+        "required": ["id", "parent_id"],
+        "optional": ["pos_weight", "rot_weight", "scale_weight", "delay_sec"],
+        "example": {"action": "parent-weight", "id": "$badge", "parent_id": "$card", "pos_weight": 0.6, "delay_sec": 0.08},
+    },
+    "auto-orient": {
+        "desc": "Bake rotation keyframes so a layer faces its <location> motion path tangent.",
+        "required": ["id"],
+        "optional": ["angle_offset", "samples"],
+        "example": {"action": "auto-orient", "id": "$arrow", "angle_offset": 90},
+    },
+    "loop": {
+        "desc": "Set keyframe loop mode (repeat | pingpong | none) and optional pause on a property.",
+        "required": ["id"],
+        "optional": ["prop", "mode", "pause"],
+        "example": {"action": "loop", "id": "$pulse", "prop": "scale", "mode": "pingpong"},
+    },
+    "motion": {
+        "desc": "Apply a built-in Keyflow motion preset (pop-in, zoom-in, zoom-out, slide-up/down/left/right, fade-in, whip-left/right).",
+        "required": ["id", "preset"],
+        "optional": ["dur_frac", "keyflow"],
+        "example": {"action": "motion", "id": "$title", "preset": "slide-up", "keyflow": "silk"},
+    },
+    "flip": {
+        "desc": "Mirror a layer horizontally ('h') or vertically ('v').",
+        "required": ["id"],
+        "optional": ["axis"],
+        "example": {"action": "flip", "id": "$clip", "axis": "h"},
+    },
+    "fit": {
+        "desc": "Resize a layer to fill, fit, stretch, or center on the canvas.",
+        "required": ["id"],
+        "optional": ["mode"],
+        "example": {"action": "fit", "id": "$bg", "mode": "fill"},
+    },
+    "crop": {
+        "desc": "Set normalized mediaCrop [left, top, right, bottom] on a media layer.",
+        "required": ["id", "crop"],
+        "optional": [],
+        "example": {"action": "crop", "id": "$photo", "crop": [0.1, 0.0, 0.9, 1.0]},
+    },
+    "trim": {
+        "desc": "Adjust start_ms, end_ms, or shift_ms on a layer.",
+        "required": ["id"],
+        "optional": ["start_ms", "end_ms", "shift_ms"],
+        "example": {"action": "trim", "id": "$clip", "start_ms": 1000, "end_ms": 4000},
+    },
+    "reorder": {
+        "desc": "Move a layer in z-draw order (top | bottom | up | down | integer index).",
+        "required": ["id"],
+        "optional": ["position"],
+        "example": {"action": "reorder", "id": "$cc", "position": "top"},
+    },
+    "flags": {
+        "desc": "Update layer flags (label, blending, hidden, locked, three_d, clipping_mask).",
+        "required": ["id"],
+        "optional": ["label", "blending", "hidden", "locked", "three_d", "clipping_mask"],
+        "example": {"action": "flags", "id": "$card", "blending": "screen", "three_d": True},
+    },
+    "delete": {
+        "desc": "Delete a layer by ID.",
+        "required": ["id"],
+        "optional": [],
+        "example": {"action": "delete", "id": "$temp"},
+    },
+}
+
+
+def get_batch_schema(action: Optional[str] = None) -> Dict[str, Any]:
+    """Return structured schema documentation for one or all `amx batch` actions."""
+    if action:
+        k = action.strip().lower()
+        if k == "toggle-fx":
+            k = "fx-flags"
+        if k not in BATCH_ACTION_SCHEMAS:
+            raise ValueError(f"Unknown batch action '{action}'. Available ({len(BATCH_ACTION_SCHEMAS)}): {', '.join(sorted(BATCH_ACTION_SCHEMAS.keys()))}")
+        return {"action": k, **BATCH_ACTION_SCHEMAS[k]}
+    return {"count": len(BATCH_ACTION_SCHEMAS), "actions": BATCH_ACTION_SCHEMAS}
+
+
 def apply_batch_ops(
     scene_path: Path,
     out_path: Path,
     ops: List[Dict[str, Any]],
+    dry_run: bool = False,
+    init: bool = False,
+    validate: bool = False,
+    media_dir: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Execute an ordered list of declarative scene/layer/group/svg/rig/caption operations in memory with 1 atomic XML write at the end.
 
-    Supports `"save_as": "name"` on any op (including dotted rig sub-IDs like `$rig.cam`, `$rig.root`, `$rig.last`, `$vel.master`, `$vel.beat0`) and `"$prev"` references.
+    Supports `"save_as": "name"` on any op (including dotted rig sub-IDs like `$rig.cam`, `$rig.root`, `$rig.last`, `$vel.master`, `$vel.beat0`),
+    `"$prev"` references, `init=True` (or auto-init when scene does not exist and op #0 is `set-scene`), `dry_run=True`, and `validate=True`.
     """
     global _BATCH_TREE_CTX
+    import tempfile
     from .motion_gen import (
         CAMERA_MOVE_PRESETS,
         build_camera3d_rig,
@@ -3012,7 +3288,22 @@ def apply_batch_ops(
             return [_resolve_ref(x) for x in val]
         return val
 
-    tree_mem = ET.parse(scene_path)
+    first_act = str(ops[0].get("action", "")).strip().lower() if isinstance(ops[0], dict) else ""
+    auto_init = init or (not scene_path.exists() and first_act == "set-scene")
+    if auto_init:
+        root_new = ET.Element("scene", {
+            "title": "Project",
+            "width": "1080",
+            "height": "1080",
+            "exportWidth": "1080",
+            "exportHeight": "1080",
+            "fps": "30",
+            "totalTime": "10000",
+            "bgcolor": "#ff000000",
+        })
+        tree_mem = ET.ElementTree(root_new)
+    else:
+        tree_mem = ET.parse(scene_path)
     prev_ctx = _BATCH_TREE_CTX
     _BATCH_TREE_CTX = tree_mem
     try:
@@ -3500,19 +3791,44 @@ def apply_batch_ops(
                 saved_vars[str(save_as)] = cur_id
             results.append(r)
 
-        # Single atomic write to disk after ALL ops succeed
-        _write_xml(tree_mem, out_path, force=True)
+        # Single atomic write to disk after ALL ops succeed (skipped on dry_run)
+        if not dry_run:
+            _write_xml(tree_mem, out_path, force=True)
     finally:
         _BATCH_TREE_CTX = prev_ctx
 
-    return {
-        "ok": True,
+    val_report: Optional[Dict[str, Any]] = None
+    overall_ok = True
+    if validate:
+        from .decompiler import validate_xml
+        from .effects_db import load_all_effects
+        known_effs = set(load_all_effects().keys())
+        if dry_run:
+            with tempfile.NamedTemporaryFile(suffix=".xml", delete=False) as tf:
+                tmp_p = Path(tf.name)
+            try:
+                _write_xml(tree_mem, tmp_p, force=True)
+                v_ok, v_errs, v_warns = validate_xml(tmp_p, media_dir=media_dir, known_effects=known_effs)
+            finally:
+                tmp_p.unlink(missing_ok=True)
+        else:
+            v_ok, v_errs, v_warns = validate_xml(out_path, media_dir=media_dir, known_effects=known_effs)
+        val_report = {"ok": v_ok, "errors": v_errs, "warnings": v_warns}
+        overall_ok = v_ok
+
+    out_dict: Dict[str, Any] = {
+        "ok": overall_ok,
+        "dryRun": bool(dry_run),
+        "initialized": bool(auto_init),
         "scene": str(out_path),
         "opsExecuted": len(results),
         "lastId": last_id,
         "savedVars": saved_vars,
         "results": results,
     }
+    if val_report is not None:
+        out_dict["validation"] = val_report
+    return out_dict
 
 
 def _timeline_bar(st: int, et: int, total_ms: int, width: int = 24) -> str:
