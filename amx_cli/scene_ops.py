@@ -738,8 +738,9 @@ def trim_layer_time(
     layer_id: int,
     start_ms: Optional[int] = None,
     end_ms: Optional[int] = None,
+    shift_ms: int = 0,
 ) -> Dict[str, Any]:
-    """Adjust a layer's `startTime` and/or `endTime` in scene XML."""
+    """Adjust or shift a layer's `startTime` and/or `endTime` in scene XML."""
     tree = _load_tree(scene_path)
     root = tree.getroot()
     _, layer, _ = _find_layer(root, layer_id)
@@ -747,8 +748,8 @@ def trim_layer_time(
         raise ValueError(f"Layer id={layer_id} not found.")
     old_st = int(float(layer.attrib.get("startTime", 0)))
     old_et = int(float(layer.attrib.get("endTime", old_st + 1000)))
-    new_st = max(0, start_ms) if start_ms is not None else old_st
-    new_et = max(new_st + 1, end_ms) if end_ms is not None else max(new_st + 1, old_et)
+    new_st = max(0, start_ms) if start_ms is not None else max(0, old_st + int(shift_ms))
+    new_et = max(new_st + 1, end_ms) if end_ms is not None else max(new_st + 1, old_et + int(shift_ms))
     layer.attrib["startTime"] = str(new_st)
     layer.attrib["endTime"] = str(new_et)
     if new_st > old_st and (layer.tag in ("audio", "embedScene") or "fillVideo" in layer.attrib):
@@ -817,8 +818,12 @@ def update_layer_flags(
     hidden: Optional[bool] = None,
     delete: bool = False,
     reset_transform: bool = False,
+    label: Optional[str] = None,
+    blending: Optional[str] = None,
+    locked: Optional[bool] = None,
+    clipping_mask: Optional[bool] = None,
 ) -> Dict[str, Any]:
-    """Toggle `threeD`, `hidden`, reset `<transform>`, or delete a layer."""
+    """Toggle `threeD`, `hidden`, `locked`, `clippingMask`, `label`, `blending`, reset `<transform>`, or delete a layer."""
     tree = _load_tree(scene_path)
     root = tree.getroot()
     parent, layer, idx = _find_layer(root, layer_id)
@@ -828,16 +833,19 @@ def update_layer_flags(
         parent.remove(layer)
         _write_xml(tree, out_path)
         return {"action": "delete", "layerId": layer_id, "output": str(out_path)}
-    if three_d is not None:
-        if three_d:
-            layer.attrib["threeD"] = "true"
+    if label is not None:
+        layer.attrib["label"] = str(label)
+    if blending is not None:
+        if str(blending).strip().lower() in ("", "normal"):
+            layer.attrib.pop("blending", None)
         else:
-            layer.attrib.pop("threeD", None)
-    if hidden is not None:
-        if hidden:
-            layer.attrib["hidden"] = "true"
-        else:
-            layer.attrib.pop("hidden", None)
+            layer.attrib["blending"] = str(blending)
+    for attr_name, flag_val in (("threeD", three_d), ("hidden", hidden), ("locked", locked), ("clippingMask", clipping_mask)):
+        if flag_val is not None:
+            if flag_val:
+                layer.attrib[attr_name] = "true"
+            else:
+                layer.attrib.pop(attr_name, None)
     if reset_transform:
         w = float(root.attrib.get("width", 1080))
         h = float(root.attrib.get("height", 1080))
@@ -847,7 +855,23 @@ def update_layer_flags(
         tr = ET.SubElement(layer, "transform")
         ET.SubElement(tr, "location", {"value": f"{w/2:.1f},{h/2:.1f},0.0"})
     _write_xml(tree, out_path)
-    return {"action": "flags", "layerId": layer_id, "threeD": three_d, "hidden": hidden, "resetTransform": reset_transform, "output": str(out_path)}
+    return {
+        "action": "flags",
+        "layerId": layer_id,
+        "label": label,
+        "blending": blending,
+        "threeD": three_d,
+        "hidden": hidden,
+        "locked": locked,
+        "clippingMask": clipping_mask,
+        "resetTransform": reset_transform,
+        "output": str(out_path),
+    }
+
+
+def delete_layer(scene_path: Path, out_path: Path, layer_id: int) -> Dict[str, Any]:
+    """Delete a layer by ID."""
+    return update_layer_flags(scene_path, out_path, layer_id, delete=True)
 
 
 # ---------------------------------------------------------------------------
@@ -3785,14 +3809,15 @@ def apply_batch_ops(
             elif act == "split":
                 r = split_layer(scene_path, out_path, int(op["id"]), int(op["at_ms"]))
             elif act == "duplicate":
-                r = duplicate_layer(scene_path, out_path, int(op["id"]), time_offset_ms=int(op.get("offset_ms", 0)))
+                r = duplicate_layer(scene_path, out_path, int(op["id"]), offset_ms=int(op.get("offset_ms", 0)), label=op.get("label"))
             elif act == "copy-fx":
                 r = copy_effects(scene_path, out_path, int(op.get("from_id", op.get("id"))), [int(x) for x in op["to_ids"]], replace=bool(op.get("replace", False)))
             elif act == "copy-style":
                 r = copy_layer_style(scene_path, out_path, int(op.get("from_id", op.get("id"))), [int(x) for x in op["to_ids"]])
             elif act == "parent":
                 pid = op.get("parent_id")
-                r = set_layer_parent(scene_path, out_path, int(op["id"]), int(pid) if pid is not None else None, clipping_mask=op.get("clipping_mask"))
+                t_ids = [int(x) for x in op["ids"]] if op.get("ids") else [int(op["id"])]
+                r = set_layer_parent(scene_path, out_path, t_ids, int(pid) if pid is not None else None, clipping_mask=op.get("clipping_mask"))
             elif act == "parent-weight":
                 r = parent_helper_weights(
                     scene_path, out_path, int(op["id"]), int(op["parent_id"]),
@@ -3802,7 +3827,8 @@ def apply_batch_ops(
             elif act == "auto-orient":
                 r = auto_orient_to_path(scene_path, out_path, int(op["id"]), angle_offset=float(op.get("angle_offset", 0.0)), samples=int(op.get("samples", 24)))
             elif act == "loop":
-                r = set_keyframe_loop(scene_path, out_path, int(op["id"]), str(op.get("prop", "scale")), mode=str(op.get("mode", "repeat")), pause_sec=float(op.get("pause", 0.0)))
+                p_ms = float(op["pause_ms"]) if op.get("pause_ms") is not None else float(op.get("pause", 0.0))
+                r = set_keyframe_loop(scene_path, out_path, int(op["id"]), str(op.get("prop", "scale")), mode=str(op.get("mode", "repeat")), pause_ms=p_ms)
             elif act == "motion":
                 r = apply_motion_preset(scene_path, out_path, int(op["id"]), str(op["preset"]), dur_frac=float(op.get("dur_frac", 0.35)), keyflow=str(op.get("keyflow", "silk")))
             elif act == "flip":
