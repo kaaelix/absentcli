@@ -523,6 +523,25 @@ def audit_scene(
             if wop <= 0.03 or abs(wsx) < 1e-3 or abs(wsy) < 1e-3:
                 continue
 
+            nt = _norm_time(t_ms, st, et)
+            # Explicit double-offset parent trap detection: parent near canvas center + child local ALSO near canvas center
+            pid = l.attrib.get("parent", "").strip()
+            if pid and pid in by_id:
+                tr_local = l.find("transform")
+                loc_local = _eval_channel(tr_local.find("location") if tr_local is not None else None, nt, 3, [0.0, 0.0, 0.0])
+                p_wx, p_wy, _, _, _, _ = world_transform(by_id[pid], t_ms)
+                if (
+                    abs(p_wx - W / 2.0) <= W * 0.15
+                    and abs(p_wy - H / 2.0) <= H * 0.15
+                    and abs(loc_local[0] - W / 2.0) <= W * 0.15
+                    and abs(loc_local[1] - H / 2.0) <= H * 0.15
+                ):
+                    add_issue(
+                        "error", "DOUBLE_OFFSET_PARENT", lid, lbl, int(t_ms),
+                        f"Layer {lid} ('{lbl}') is parented to #{pid} at canvas center ({p_wx:.0f},{p_wy:.0f}) AND sets local location=({loc_local[0]:.0f},{loc_local[1]:.0f}), double-offsetting world center to ({wx:.0f},{wy:.0f}).",
+                        "Child of a centered <nullobj> uses RELATIVE coordinates: set <location value=\"0.0,0.0,0.0\"/> to center on parent.",
+                    )
+
             # Project through active 3D camera if layer is threeD="true" and depthOrder is enabled
             proj_x, proj_y, proj_s = wx, wy, 1.0
             if cam is not None and (depth_order and (l.attrib.get("threeD", "false").lower() == "true" or abs(wz) > 1e-3)):
@@ -541,7 +560,6 @@ def audit_scene(
                 proj_y = H / 2.0 + (wy - cam_y) * proj_s
 
             # Estimate bounding box (x0, y0, x1, y1)
-            nt = _norm_time(t_ms, st, et)
             if l.tag == "shape":
                 sz_el = _layer_prop(l, "size")
                 if sz_el is None:
@@ -576,7 +594,25 @@ def audit_scene(
                     bbox=bbox,
                 )
                 flagged_boxes_by_t.setdefault(int(t_ms), []).append((x0, y0, x1, y1, f"OFF #{lid}"))
-            elif l.tag == "text":
+                continue
+
+            # Mostly off-screen (>50% area clipped outside canvas, skipping intentional zoomed full-bleed backdrops)
+            box_area = max(1e-6, (x1 - x0) * (y1 - y0))
+            vis_w = max(0.0, min(W, x1) - max(0.0, x0))
+            vis_h = max(0.0, min(H, y1) - max(0.0, y0))
+            vis_area = vis_w * vis_h
+            off_ratio = 1.0 - (vis_area / box_area)
+            if off_ratio > 0.50 and vis_area < (W * H * 0.65):
+                hint = "Child of <nullobj> uses RELATIVE coordinates (0,0,0 = parent center); check for double offset." if l.attrib.get("parent") else "Re-center <location> inside canvas bounds."
+                add_issue(
+                    "warn", "MOSTLY_OFFSCREEN", lid, lbl, int(t_ms),
+                    f"Layer {lid} ('{lbl}') has {off_ratio * 100:.0f}% of its area clipped outside the {W}x{H} canvas at {t_ms}ms (center=({proj_x:.0f},{proj_y:.0f}), bbox={[round(v) for v in bbox]}).",
+                    hint,
+                    bbox=bbox,
+                )
+                flagged_boxes_by_t.setdefault(int(t_ms), []).append((x0, y0, x1, y1, f"CLIP {int(off_ratio*100)}% #{lid}"))
+
+            if l.tag == "text":
                 # Edge clipping & TikTok/Reels safe-zone check on <text>
                 clipped_sides = []
                 if x0 < W * 0.03:
