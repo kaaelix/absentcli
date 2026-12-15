@@ -278,8 +278,8 @@ SCHEMAS: Dict[str, Dict[str, Any]] = {
 <nullobj id="10" label="Master Sway" startTime="0" endTime="10000">
   <effect id="absent.swing">
     <property name="freq" type="float" value="1.25"/>
-    <property name="a1" type="float" value="-1.2"/>
-    <property name="a2" type="float" value="1.2"/>
+    <property name="angle1" type="angle" value="-1.2"/>
+    <property name="angle2" type="angle" value="1.2"/>
   </effect>
 </nullobj>
 

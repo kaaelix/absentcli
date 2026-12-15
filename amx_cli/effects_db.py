@@ -215,32 +215,35 @@ def get_effect_schema(query: str, upstream: Optional[Path] = None) -> Optional[D
     q = q_raw.lower().replace("com.alightcreative.effects.", "").replace("com.alightcreative.", "").replace("absent.", "").replace("am:", "")
     q_base = re.sub(r"\d+$", "", q)
 
-    # Check foreign.json exact Alight Motion mapping first!
+    # Native exact match ALWAYS wins unless caller explicitly asked for a foreign Alight Motion ID
+    is_explicit_foreign = q_raw.lower().startswith(("com.alightcreative.", "am:"))
     foreign_hit = None
-    for fk, rule in foreign.items():
-        fk_short = fk.lower().replace("com.alightcreative.effects.", "").replace("com.alightcreative.", "")
-        if q_raw.lower() == fk.lower() or q == fk_short:
-            foreign_hit = (fk, rule)
-            break
-
     found_key = None
-    if foreign_hit and foreign_hit[1].get("to") in effects:
-        found_key = foreign_hit[1]["to"]
-    elif q in effects:
+    if not is_explicit_foreign and q in effects:
         found_key = q
-    elif q_base in effects:
-        found_key = q_base
     else:
-        for k, d in effects.items():
-            aliases = [str(x).lower() for x in d.get("aliases", [])]
-            if q == k.lower() or q_base == k.lower() or q in aliases or q == str(d.get("name", "")).lower():
-                found_key = k
+        for fk, rule in foreign.items():
+            fk_short = fk.lower().replace("com.alightcreative.effects.", "").replace("com.alightcreative.", "")
+            if q_raw.lower() == fk.lower() or (is_explicit_foreign and q == fk_short) or (not is_explicit_foreign and q == fk_short):
+                foreign_hit = (fk, rule)
                 break
-        if not found_key:
+        if foreign_hit and foreign_hit[1].get("to") in effects:
+            found_key = foreign_hit[1]["to"]
+        elif q in effects:
+            found_key = q
+        elif q_base in effects:
+            found_key = q_base
+        else:
             for k, d in effects.items():
-                if q in k.lower() or (q_base and q_base in k.lower()) or q in str(d.get("name", "")).lower():
+                aliases = [str(x).lower() for x in d.get("aliases", [])]
+                if q == k.lower() or q_base == k.lower() or q in aliases or q == str(d.get("name", "")).lower():
                     found_key = k
                     break
+            if not found_key:
+                for k, d in effects.items():
+                    if q in k.lower() or (q_base and q_base in k.lower()) or q in str(d.get("name", "")).lower():
+                        found_key = k
+                        break
 
     if not found_key:
         return None

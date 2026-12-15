@@ -222,34 +222,34 @@ def build_camera3d_rig(
         lines.extend([
             '  <effect id="absent.swing">',
             '    <property name="freq" type="float" value="0.65"/>',
-            '    <property name="a1" type="float" value="-0.6"/>',
-            '    <property name="a2" type="float" value="0.6"/>',
+            '    <property name="angle1" type="angle" value="-0.6"/>',
+            '    <property name="angle2" type="angle" value="0.6"/>',
             '  </effect>',
             '  <effect id="absent.oscillate">',
-            '    <property name="angle" type="float" value="35.0"/>',
-            '    <property name="freq" type="float" value="0.8"/>',
-            '    <property name="mag" type="float" value="4.0"/>',
+            '    <property name="angle" type="angle" value="35.0"/>',
+            '    <property name="frequency" type="float" value="0.8"/>',
+            '    <property name="magnitude" type="float" value="4.0"/>',
             '  </effect>',
         ])
     elif smode == "handheld":
         lines.extend([
             '  <effect id="absent.swing">',
             '    <property name="freq" type="float" value="1.35"/>',
-            '    <property name="a1" type="float" value="-1.4"/>',
-            '    <property name="a2" type="float" value="1.4"/>',
+            '    <property name="angle1" type="angle" value="-1.4"/>',
+            '    <property name="angle2" type="angle" value="1.4"/>',
             '  </effect>',
             '  <effect id="absent.oscillate">',
-            '    <property name="angle" type="float" value="62.0"/>',
-            '    <property name="freq" type="float" value="1.7"/>',
-            '    <property name="mag" type="float" value="11.0"/>',
+            '    <property name="angle" type="angle" value="62.0"/>',
+            '    <property name="frequency" type="float" value="1.7"/>',
+            '    <property name="magnitude" type="float" value="11.0"/>',
             '  </effect>',
         ])
     elif smode == "impact":
         lines.extend([
             '  <effect id="absent.oscillate">',
-            '    <property name="angle" type="float" value="90.0"/>',
-            '    <property name="freq" type="float" value="9.0"/>',
-            '    <property name="mag" type="float">',
+            '    <property name="angle" type="angle" value="90.0"/>',
+            '    <property name="frequency" type="float" value="9.0"/>',
+            '    <property name="magnitude" type="float">',
             '      <kf t="0.000000" v="26.0"/>',
             f'      <kf t="0.120000" v="0.0" {kf["arriveAttr"]}/>',
             '      <kf t="1.000000" v="0.0"/>',
@@ -408,13 +408,13 @@ def build_velocity_rig(
         f'  <transform><location value="{width/2:.1f},{height/2:.1f},0.0"/></transform>',
         '  <effect id="absent.swing">',
         '    <property name="freq" type="float" value="1.25"/>',
-        '    <property name="a1" type="float" value="-0.9"/>',
-        '    <property name="a2" type="float" value="0.9"/>',
+        '    <property name="angle1" type="angle" value="-0.9"/>',
+        '    <property name="angle2" type="angle" value="0.9"/>',
         "  </effect>",
         '  <effect id="absent.oscillate">',
-        '    <property name="angle" type="float" value="45.0"/>',
-        '    <property name="freq" type="float" value="1.35"/>',
-        '    <property name="mag" type="float" value="5.0"/>',
+        '    <property name="angle" type="angle" value="45.0"/>',
+        '    <property name="frequency" type="float" value="1.35"/>',
+        '    <property name="magnitude" type="float" value="5.0"/>',
         "  </effect>",
         "</nullobj>",
     ]
@@ -465,8 +465,21 @@ def build_velocity_rig(
 MORPH_SHAPES = ("circle", "square", "triangle", "diamond", "pentagon", "hexagon", "star", "heart", "pill", "cross")
 
 
+_MORPH_SHAPE_ALIASES: Dict[str, str] = {
+    "rect": "square",
+    "roundrect": "square",
+    "oval": "circle",
+    "ellipse": "circle",
+    "tri": "triangle",
+    "poly": "hexagon",
+    "hex": "hexagon",
+    "plus": "cross",
+}
+
+
 def _sample_builtin_polygon(name: str, r: float, dense: int = 128) -> List[Tuple[float, float]]:
-    k = name.strip().lower()
+    raw = name.strip().lower().lstrip(".")
+    k = _MORPH_SHAPE_ALIASES.get(raw, raw)
     if k == "circle":
         return [(r * math.cos(2 * math.pi * i / dense), r * math.sin(2 * math.pi * i / dense)) for i in range(dense)]
     if k == "square":

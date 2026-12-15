@@ -299,9 +299,10 @@ def validate_xml(
                 schema = get_effect_schema(raw_id)
                 if schema and schema.get("params"):
                     valid_p = {str(p["id"]) for p in schema["params"]}
+                    is_puppet = raw_id.lower() == "absent.puppet"
                     for prop_el in e.findall("property"):
                         pname = prop_el.attrib.get("name", "")
-                        if pname and pname not in valid_p:
+                        if pname and pname not in valid_p and not (is_puppet and re.match(r"^(rest|pin|pinMode|pinWeight)\d+$", pname)):
                             lid = el.attrib.get("id", "?")
                             invalid_fx_params.append(
                                 f"layer #{lid} {raw_id}: unknown param '{pname}' (valid: {', '.join(sorted(valid_p)[:8])})"

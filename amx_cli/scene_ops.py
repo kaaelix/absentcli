@@ -1357,13 +1357,20 @@ def add_layer(
     return out_res
 
 
+_DYNAMIC_PUPPET_PARAM_RE = re.compile(r"^(rest|pin|pinMode|pinWeight)\d+$")
+
+
 def _validate_effect_params(schema: Dict[str, Any], overrides: Dict[str, Any]) -> None:
     """Strictly reject unknown parameter names for built-in effects so typos never pass silently."""
     valid_ids = [str(p["id"]) for p in schema.get("params") or []]
     if not valid_ids or not overrides:
         return
     valid_set = set(valid_ids)
-    bad = [str(k) for k in overrides.keys() if str(k) not in valid_set]
+    is_puppet = str(schema.get("absentId", "")).lower() == "absent.puppet"
+    bad = [
+        str(k) for k in overrides.keys()
+        if str(k) not in valid_set and not (is_puppet and _DYNAMIC_PUPPET_PARAM_RE.match(str(k)))
+    ]
     if bad:
         raise ValueError(
             f"Unknown parameter(s) {bad} for effect '{schema['absentId']}'. "

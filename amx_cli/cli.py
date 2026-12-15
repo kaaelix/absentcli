@@ -2394,7 +2394,8 @@ def cmd_batch(args: argparse.Namespace) -> int:
         vars_tag = f", vars={res['savedVars']}" if res.get("savedVars") else ""
         mode_tag = " [DRY-RUN]" if res.get("dryRun") else ""
         init_tag = " [INIT]" if res.get("initialized") else ""
-        print(f"Batch complete{mode_tag}{init_tag}: {res['opsExecuted']} op(s) -> {res['scene']} (lastId={res['lastId']}{vars_tag})")
+        header = "Batch complete" if res.get("ok", True) else "Batch validation FAILED"
+        print(f"{header}{mode_tag}{init_tag}: {res['opsExecuted']} op(s) -> {res['scene']} (lastId={res['lastId']}{vars_tag})")
         if res.get("validation"):
             v = res["validation"]
             status = "PASS" if v["ok"] else f"FAIL ({len(v['errors'])} errors)"
@@ -2403,7 +2404,9 @@ def cmd_batch(args: argparse.Namespace) -> int:
                 print(f"    [X] {e}", file=sys.stderr)
             for w in v["warnings"]:
                 print(f"    [!] {w}")
-    return 0 if res.get("ok", True) else 1
+    if not res.get("ok", True) or (res.get("validation") and not res["validation"].get("ok", True)):
+        return 1
+    return 0
 
 
 def cmd_mcp(_args: argparse.Namespace) -> int:
@@ -3180,3 +3183,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     except Exception as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
