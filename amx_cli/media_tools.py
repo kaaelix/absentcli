@@ -412,7 +412,7 @@ def search_google_fonts(
     if meta is None:
         req = urllib.request.Request(
             "https://fonts.google.com/metadata/fonts",
-            headers={"User-Agent": "amx-cli/0.1"},
+            headers={"User-Agent": "absentcli/0.1"},
         )
         raw = urllib.request.urlopen(req, timeout=20).read().decode("utf-8", errors="replace")
         idx = raw.find("{")
@@ -528,7 +528,7 @@ def _load_fonttools():
 
     meta_req = urllib.request.Request(
         "https://pypi.org/pypi/fonttools/json",
-        headers={"User-Agent": "amx-cli/0.1 (https://github.com/kaaelix/amx-cli)"},
+        headers={"User-Agent": "absentcli/0.1 (https://github.com/kaaelix/absentcli)"},
     )
     meta = json.loads(urllib.request.urlopen(meta_req, timeout=20).read().decode("utf-8"))
     wheel_url = next((u.get("url") for u in meta.get("urls", []) if u.get("filename", "").endswith("-none-any.whl")), None)

@@ -1133,7 +1133,7 @@ def _load_vtracer():
 
     meta_req = urllib.request.Request(
         "https://pypi.org/pypi/vtracer/json",
-        headers={"User-Agent": "amx-cli/0.1 (https://github.com/kaaelix/amx-cli)"},
+        headers={"User-Agent": "absentcli/0.1 (https://github.com/kaaelix/absentcli)"},
     )
     meta = json.loads(urllib.request.urlopen(meta_req, timeout=20).read().decode("utf-8"))
     wheel_url = None
@@ -1333,7 +1333,7 @@ def search_free_svgs(
     if src_mode not in ("all", "svgl", "iconify"):
         raise ValueError("source must be 'all', 'svgl', or 'iconify'.")
 
-    ua = {"User-Agent": "amx-cli/0.1 (https://github.com/kaaelix/amx-cli)"}
+    ua = {"User-Agent": "absentcli/0.1 (https://github.com/kaaelix/absentcli)"}
     results: List[Dict[str, Any]] = []
     errors: List[str] = []
 
@@ -1422,7 +1422,7 @@ def download_free_svg(
     import urllib.parse
     import urllib.request
 
-    ua = {"User-Agent": "amx-cli/0.1 (https://github.com/kaaelix/amx-cli)"}
+    ua = {"User-Agent": "absentcli/0.1 (https://github.com/kaaelix/absentcli)"}
     ref = svg_id_or_url.strip()
     url = ""
 
@@ -1504,7 +1504,7 @@ def search_free_sfx(
     if src_mode not in ("all", "mixkit", "bbc"):
         raise ValueError("source must be 'all', 'mixkit', or 'bbc'.")
 
-    ua = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) amx-cli/0.1"}
+    ua = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) absentcli/0.1"}
     results: List[Dict[str, Any]] = []
     errors: List[str] = []
     lim = max(1, min(40, int(limit)))
@@ -1582,7 +1582,7 @@ def download_free_sfx(
     """
     import urllib.request
 
-    ua = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) amx-cli/0.1"}
+    ua = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) absentcli/0.1"}
     ref = sfx_id_or_url.strip()
 
     if ref.startswith("http://") or ref.startswith("https://"):
@@ -1651,7 +1651,7 @@ def _load_polyhaven_catalog(kind: str = "textures", refresh: bool = False) -> Di
             return json.loads(cfile.read_text(encoding="utf-8"))
         except Exception:
             pass
-    ua = {"User-Agent": "amx-cli/0.1 (https://github.com/kaaelix/amx-cli)"}
+    ua = {"User-Agent": "absentcli/0.1 (https://github.com/kaaelix/absentcli)"}
     raw = urllib.request.urlopen(urllib.request.Request(f"https://api.polyhaven.com/assets?t={t_param}", headers=ua), timeout=20).read().decode("utf-8")
     data = json.loads(raw)
     try:
@@ -1685,7 +1685,7 @@ def search_editor_assets(
     if s_mode not in ("all", "ambientcg", "polyhaven", "wallhaven"):
         raise ValueError("source must be 'all', 'ambientcg', 'polyhaven', or 'wallhaven'.")
 
-    ua = {"User-Agent": "amx-cli/0.1 (https://github.com/kaaelix/amx-cli)"}
+    ua = {"User-Agent": "absentcli/0.1 (https://github.com/kaaelix/absentcli)"}
     lim = max(1, min(36, int(limit)))
     results: List[Dict[str, Any]] = []
     errors: List[str] = []
@@ -1802,7 +1802,7 @@ def download_editor_asset(
     import urllib.parse
     import urllib.request
 
-    ua = {"User-Agent": "amx-cli/0.1 (https://github.com/kaaelix/amx-cli)"}
+    ua = {"User-Agent": "absentcli/0.1 (https://github.com/kaaelix/absentcli)"}
     ref = asset_id_or_url.strip()
     res_key = resolution.lower().strip()
     if res_key not in ("1k", "2k", "4k"):

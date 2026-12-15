@@ -4,7 +4,7 @@ Generated directly from `/root/mograph-vps/AbsentMotion/shared/assets/effects/*.
 
 ## Hard Allowlist Rule
 
-Only the 251 `absent.*` effect IDs listed below (plus the 13 `<audioEffects>` types in `xml-schema-and-layers.md`) are valid in `amx-cli` scenes.
+Only the 251 `absent.*` effect IDs listed below (plus the 13 `<audioEffects>` types in `xml-schema-and-layers.md`) are valid in `absentcli` scenes.
 Do not invent effect IDs. Do not guess parameter names or types. Do not paste raw `com.alightcreative.*` IDs into new XML without running `amx migrate` and `amx validate`.
 Any effect ID outside this file either fails `amx validate` or is silently ignored by `amx_render`.
 

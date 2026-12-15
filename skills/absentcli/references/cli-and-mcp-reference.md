@@ -1,4 +1,4 @@
-# Complete `amx-cli` CLI (58 Commands) and MCP (60 Tools) Reference
+# Complete `absentcli` CLI (58 Commands) and MCP (60 Tools) Reference
 
 Global binary: `amx` (Linux/macOS `/usr/local/bin/amx`, Windows `amx.cmd` / `python -m amx_cli`).
 Start the stdio MCP server with `amx mcp`.

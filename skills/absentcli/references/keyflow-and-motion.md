@@ -1,6 +1,6 @@
 # Keyflow, Easing, Rigs, and Motion Reference
 
-AbsentMotion evaluates animation curves from normalized keyframe timestamps inside each layer's `[startTime, endTime]` window. This file documents every easing curve, Keyflow preset, dual-phase transition, speedramp, beat-link generator, camera/null rig, motion preset, and tracking workflow in `amx-cli`.
+AbsentMotion evaluates animation curves from normalized keyframe timestamps inside each layer's `[startTime, endTime]` window. This file documents every easing curve, Keyflow preset, dual-phase transition, speedramp, beat-link generator, camera/null rig, motion preset, and tracking workflow in `absentcli`.
 
 ## 1. Normalized Keyframe Time (`t`)
 

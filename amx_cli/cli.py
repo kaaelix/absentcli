@@ -1711,7 +1711,7 @@ def cmd_setup(args: argparse.Namespace) -> int:
         print(json.dumps(status, indent=2, ensure_ascii=False))
         return 0
 
-    print("=== amx-cli Environment & Dependency Status ===")
+    print("=== absentcli Environment & Dependency Status ===")
     print(f"Platform   : {status.get('platform', 'unknown')}")
     print(f"Repo root  : {status['repoRoot']}")
     print(f"Disk free  : {status['diskFreeGb']} GB | RAM: {status['ramTotalGb']} GB")

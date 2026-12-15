@@ -1,21 +1,21 @@
-# amx-cli
+# absentcli
 
 Headless CLI and MCP server for editing, auditing, packaging, and rendering AbsentMotion / Alight Motion `.xml` scenes on Linux and Windows.
 
 Uses the C++20 + Skia renderer from [Comett1225/AbsentMotion](https://github.com/Comett1225/AbsentMotion) (251 effects, 32 blend modes, 3D cameras/lights/models, 13 audio effects).
 
-![Kinetic typography demo rendered with amx-cli](examples/demo.webp)
+![Kinetic typography demo rendered with absentcli](examples/demo.webp)
 
-*Kinetic typography rendered with `amx-cli` using Gemini 4 Neon (4 revisions).*
+*Kinetic typography rendered with `absentcli` using Gemini 4 Neon (4 revisions).*
 
 ## Layout
 
-Clone `AbsentMotion` beside `amx-cli`:
+Clone `AbsentMotion` beside `absentcli`:
 
 ```text
 workspace/
 ├── AbsentMotion/
-└── amx-cli/
+└── absentcli/
 ```
 
 Update upstream and rebuild incrementally with `amx update`.
@@ -29,9 +29,9 @@ sudo apt-get update && sudo apt-get install -y --no-install-recommends \
   ffmpeg python3 python3-pil fonts-dejavu-core
 
 git clone --depth 1 https://github.com/Comett1225/AbsentMotion.git
-git clone https://github.com/kaaelix/amx-cli.git
+git clone https://github.com/kaaelix/absentcli.git
 
-cd amx-cli
+cd absentcli
 JOBS=2 ./scripts/build_skia_linux.sh
 JOBS=2 ./scripts/build_cli.sh
 ./scripts/install.sh
@@ -43,9 +43,9 @@ Install Python 3.9+, Pillow (`pip install pillow`), FFmpeg, Visual Studio 2022 C
 
 ```powershell
 git clone --depth 1 https://github.com/Comett1225/AbsentMotion.git
-git clone https://github.com/kaaelix/amx-cli.git
+git clone https://github.com/kaaelix/absentcli.git
 
-cd amx-cli
+cd absentcli
 .\scripts\build_skia_windows.ps1
 .\scripts\build_cli_windows.ps1
 .\scripts\install_windows.ps1
@@ -78,7 +78,7 @@ Render cache is stored in `~/.cache/amx/render_cache/` (`amx cache status | clea
 {
   "mcpServers": {
     "amx": {
-      "command": "/path/to/amx-cli/amx",
+      "command": "/path/to/absentcli/amx",
       "args": ["mcp"]
     }
   }
@@ -89,7 +89,7 @@ On Windows, point `command` to `amx.cmd` (or `amx` after `install_windows.ps1`).
 
 ## AI Skill
 
-The `skills/amx-cli/` folder contains `SKILL.md`, 10 reference docs (all 251 effects, Keyflow curves, 3D cameras, XML schema), and 2 example XMLs.
+The `skills/absentcli/` folder contains `SKILL.md`, 10 reference docs (all 251 effects, Keyflow curves, 3D cameras, XML schema), and 2 example XMLs.
 
 ```bash
 # Antigravity (Linux / macOS)
@@ -99,8 +99,8 @@ The `skills/amx-cli/` folder contains `SKILL.md`, 10 reference docs (all 251 eff
 .\scripts\install_windows.ps1 -Skill
 
 # Claude Code / Codex / custom skill directory
-cp -r skills/amx-cli ~/.claude/skills/amx-cli
-cp -r skills/amx-cli ~/.codex/skills/amx-cli
+cp -r skills/absentcli ~/.claude/skills/absentcli
+cp -r skills/absentcli ~/.codex/skills/absentcli
 ```
 
 ## License

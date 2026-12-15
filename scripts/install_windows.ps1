@@ -28,11 +28,11 @@ if ($Pip) {
 }
 
 if ($Skill -or $SkillDir -ne "") {
-    $dst = if ($SkillDir -ne "") { $SkillDir } else { Join-Path $HOME ".gemini\config\skills\amx-cli" }
+    $dst = if ($SkillDir -ne "") { $SkillDir } else { Join-Path $HOME ".gemini\config\skills\absentcli" }
     $parent = Split-Path -Parent $dst
     if (-not (Test-Path $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
     if (Test-Path $dst) { Remove-Item -Recurse -Force $dst }
-    Copy-Item -Recurse -Force (Join-Path $Root "skills\amx-cli") $dst
+    Copy-Item -Recurse -Force (Join-Path $Root "skills\absentcli") $dst
     Write-Host "[amx install] Installed skill -> $dst"
 }
 

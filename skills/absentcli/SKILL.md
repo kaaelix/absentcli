@@ -1,16 +1,16 @@
 ---
-name: amx-cli
+name: absentcli
 description: >-
-  Complete operational manual for amx-cli, the headless AbsentMotion (C++20 + Skia)
+  Complete operational manual for absentcli, the headless AbsentMotion (C++20 + Skia)
   motion graphics CLI and 60-tool MCP server. Use whenever creating, editing,
   migrating, decompiling, validating, packaging (.amproj), or rendering
   AbsentMotion/Alight Motion XML scenes, writing Keyflow curves, building
   camera/null rigs, or applying AbsentMotion effects.
 ---
 
-# `amx-cli` Technical Manual
+# `absentcli` Technical Manual
 
-`amx-cli` wraps AbsentMotion's C++20 + Skia rendering engine (`amx_render`) with 58 CLI commands and 60 MCP tools. Every render runs natively headless without a browser.
+`absentcli` wraps AbsentMotion's C++20 + Skia rendering engine (`amx_render`) with 58 CLI commands and 60 MCP tools. Every render runs natively headless without a browser.
 
 Read the specialized reference files before writing complex XML or choosing parameters:
 

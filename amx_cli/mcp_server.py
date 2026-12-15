@@ -1972,7 +1972,7 @@ def run_stdio_server() -> int:
                     "result": {
                         "protocolVersion": "2024-11-05",
                         "capabilities": {"tools": {}},
-                        "serverInfo": {"name": "amx-cli", "version": __version__},
+                        "serverInfo": {"name": "absentcli", "version": __version__},
                     },
                 }
             )

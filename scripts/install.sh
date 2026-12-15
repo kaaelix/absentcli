@@ -7,7 +7,7 @@ chmod +x "$ROOT/build/amx_render" "$ROOT/build/amx_render.bin" "$ROOT/build/runt
 
 USE_PIP=0
 INSTALL_SKILL=0
-SKILL_DST="${AMX_SKILL_DIR:-$HOME/.gemini/config/skills/amx-cli}"
+SKILL_DST="${AMX_SKILL_DIR:-$HOME/.gemini/config/skills/absentcli}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -42,6 +42,6 @@ fi
 if [ "$INSTALL_SKILL" = "1" ]; then
   mkdir -p "$(dirname "$SKILL_DST")"
   rm -rf "$SKILL_DST"
-  cp -r "$ROOT/skills/amx-cli" "$SKILL_DST"
+  cp -r "$ROOT/skills/absentcli" "$SKILL_DST"
   echo "[amx install] Installed skill -> $SKILL_DST"
 fi

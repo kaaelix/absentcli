@@ -1,4 +1,4 @@
-amx-cli: Headless CLI & MCP Server for AbsentMotion XML Rendering
+absentcli: Headless CLI & MCP Server for AbsentMotion XML Rendering
 Copyright 2026 kaaelix
 
 This project links against and builds on top of the open-source C++ + Skia
@@ -7,5 +7,5 @@ rendering engine from AbsentMotion:
   Licensed under the Apache License, Version 2.0.
 
 All trademarks (including Alight Motion) belong to their respective owners.
-amx-cli only supports public/local .xml and .amproj files and does not include
+absentcli only supports public/local .xml and .amproj files and does not include
 any account, authentication, or license bypass functionality.
