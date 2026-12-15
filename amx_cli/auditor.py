@@ -329,6 +329,60 @@ def audit_scene(
     critical_times_ms = {0, min(total_ms, 150), max(0, total_ms - 100)}
 
     # --- Pass 1: Static / Structural Style & Quality Checks ---
+    scene_dir = scene_path.parent
+    font_cache: Dict[Tuple[str, int], Any] = {}
+
+    def _measure_text_px(el: ET.Element, txt: str, px_sz: float, wrap_w: float) -> Tuple[float, float]:
+        """Measure rendered text width/height using real TTF/OTF glyph metrics via Pillow when font file is available."""
+        raw_fp = (el.attrib.get("_fontPath") or "").strip()
+        if not raw_fp:
+            f_attr = el.attrib.get("font", "")
+            if "name=" in f_attr:
+                raw_fp = f_attr.split("name=", 1)[1].split("&", 1)[0].strip()
+        font_file: Optional[Path] = None
+        if raw_fp:
+            for cand in [Path(raw_fp), scene_dir / raw_fp, scene_dir / Path(raw_fp).name] + (
+                [media_dir / raw_fp, media_dir / Path(raw_fp).name] if media_dir else []
+            ):
+                if cand.is_file():
+                    font_file = cand
+                    break
+        if font_file is not None:
+            try:
+                from PIL import ImageFont
+                key = (str(font_file), max(8, int(round(px_sz))))
+                fnt = font_cache.get(key)
+                if fnt is None:
+                    fnt = ImageFont.truetype(key[0], key[1])
+                    font_cache[key] = fnt
+                wrapped_lines: List[str] = []
+                for para in (txt or " ").split("\n"):
+                    words = para.split(" ")
+                    cur = ""
+                    for wd in words:
+                        test = f"{cur} {wd}".strip()
+                        tb = fnt.getbbox(test) if test else (0, 0, 0, 0)
+                        tw = float(tb[2] - tb[0])
+                        if cur and tw > wrap_w:
+                            wrapped_lines.append(cur)
+                            cur = wd
+                        else:
+                            cur = test
+                    wrapped_lines.append(cur)
+                max_w = 0.0
+                for ln in wrapped_lines:
+                    lb = fnt.getbbox(ln) if ln else (0, 0, 0, 0)
+                    max_w = max(max_w, float(lb[2] - lb[0]))
+                est_w = max(px_sz * 0.8, max_w)
+                est_h = max(1, len(wrapped_lines)) * px_sz * 1.25
+                return est_w, est_h
+            except Exception:
+                pass
+        est_w = min(wrap_w, max(px_sz * 1.5, len(txt) * px_sz * 0.58))
+        n_lines = max(1, txt.count("\n") + 1, int(math.ceil((len(txt) * px_sz * 0.58) / max(1.0, wrap_w))))
+        return est_w, n_lines * px_sz * 1.25
+
+    visual_seen_so_far = 0
     for el in root.iter():
         if el.tag not in layer_tags or el.attrib.get("hidden", "false").lower() == "true":
             continue
@@ -343,8 +397,35 @@ def audit_scene(
         if el.tag in ("camera", "light", "model") or el.attrib.get("threeD", "false").lower() == "true":
             uses_3d = True
 
-        # 1. Text fillType + OTF check + WCAG contrast check
+        # 0. CC / absent.backdrop ordering checks
+        active_effects = [ef for ef in el.findall("effect") if ef.attrib.get("hidden", "false").lower() != "true"]
+        bd_indices = [i for i, ef in enumerate(active_effects) if ef.attrib.get("id", "").lower() in ("absent.backdrop", "absent.copybg")]
+        if bd_indices:
+            if bd_indices[0] != 0:
+                add_issue(
+                    "error", "BACKDROP_NOT_FIRST_EFFECT", lid, lbl, st,
+                    f"Layer {lid} ('{lbl}') has absent.backdrop at effect index {bd_indices[0]} instead of index 0; effects before it will not see the scene backdrop.",
+                    "Place <effect id=\"absent.backdrop\"/> as the FIRST effect on adjustment/CC layers.",
+                )
+            if visual_seen_so_far == 0:
+                add_issue(
+                    "warn", "BACKDROP_AT_BOTTOM", lid, lbl, st,
+                    f"CC/adjustment layer {lid} ('{lbl}') with absent.backdrop has 0 visual layers below it in XML order, so it copies an empty background.",
+                    "Move this CC layer above the target visual layers (`amx layer reorder --position top`).",
+                )
+        elif el.tag in ("shape", "text", "embedScene", "model", "drawing"):
+            visual_seen_so_far += 1
+
+        # 1. Text fillType + readability duration + OTF check + WCAG contrast check
         if el.tag == "text":
+            txt_body = (el.findtext("content") or "").strip()
+            word_count = len([w for w in txt_body.split() if w])
+            if txt_body and (dur < 180 or (word_count >= 4 and dur < 450)):
+                add_issue(
+                    "warn", "TEXT_TOO_BRIEF", lid, lbl, st,
+                    f"<text id={lid}> ('{lbl}', {word_count} word(s)) is visible for only {dur}ms, too brief to read comfortably.",
+                    "Extend text duration to >=220ms for single punch words or >=500ms for multi-word captions.",
+                )
             ft = el.attrib.get("fillType", "").strip()
             if ft not in ("color", "gradient"):
                 add_issue(
@@ -402,11 +483,32 @@ def audit_scene(
                         z = _parse_floats(k.attrib.get("v", "0,0,0"), 3, [0, 0, 0])[2]
                         if abs(z) > 1e-3:
                             uses_3d = True
+        has_nonzero_z_or_tilt = False
         if tr is not None:
             loc_el = tr.find("location")
             if loc_el is not None and "value" in loc_el.attrib:
                 if abs(_parse_floats(loc_el.attrib["value"], 3, [0, 0, 0])[2]) > 1e-3:
                     uses_3d = True
+                    has_nonzero_z_or_tilt = True
+            if loc_el is not None:
+                for k in loc_el.findall("kf"):
+                    if abs(_parse_floats(k.attrib.get("v", "0,0,0"), 3, [0, 0, 0])[2]) > 1e-3:
+                        has_nonzero_z_or_tilt = True
+            tilt_el = tr.find("tilt")
+            if tilt_el is not None:
+                if "value" in tilt_el.attrib and any(abs(v) > 1e-3 for v in _parse_floats(tilt_el.attrib["value"], 2, [0, 0])):
+                    uses_3d = True
+                    has_nonzero_z_or_tilt = True
+                for k in tilt_el.findall("kf"):
+                    if any(abs(v) > 1e-3 for v in _parse_floats(k.attrib.get("v", "0,0"), 2, [0, 0])):
+                        uses_3d = True
+                        has_nonzero_z_or_tilt = True
+        if el.tag in ("shape", "text", "embedScene") and has_nonzero_z_or_tilt and el.attrib.get("threeD", "false").lower() != "true":
+            add_issue(
+                "warn", "MISSING_3D_FLAG", lid, lbl, st,
+                f"Layer {lid} ('{lbl}') uses non-zero Z or <tilt> without threeD=\"true\"; AbsentMotion may flatten or mis-sort it in 3D space.",
+                'Add threeD="true" on this layer (or `amx layer flags --three-d`).',
+            )
 
         # 3. Missing absent.tiles on animated/rotated/zoomed-out media clips
         if el.tag == "shape" and el.attrib.get("fillType") == "media":
@@ -506,6 +608,7 @@ def audit_scene(
     for t_ms in sim_times:
         cam = active_camera(t_ms)
         active_text_boxes: List[Tuple[str, str, Tuple[float, float, float, float]]] = []
+        active_3d_planes: List[Tuple[str, str, float, Tuple[float, float, float, float]]] = []
 
         for l in layers:
             if l.tag not in ("shape", "text"):
@@ -556,7 +659,8 @@ def audit_scene(
 
             # Project through active 3D camera if layer is threeD="true" and depthOrder is enabled
             proj_x, proj_y, proj_s = wx, wy, 1.0
-            if cam is not None and (depth_order and (l.attrib.get("threeD", "false").lower() == "true" or abs(wz) > 1e-3)):
+            is_3d_layer = depth_order and (l.attrib.get("threeD", "false").lower() == "true" or abs(wz) > 1e-3)
+            if cam is not None and is_3d_layer:
                 cam_x, cam_y, cam_z, fov = cam
                 dz = wz - cam_z
                 if dz <= 10.0:
@@ -566,6 +670,12 @@ def audit_scene(
                         "Keep 3D layer z > camera z + 100.",
                     )
                     continue
+                if dz < 120.0:
+                    add_issue(
+                        "warn", "NEAR_PLANE_POP", lid, lbl, int(t_ms),
+                        f"3D layer {lid} ('{lbl}') is dangerously close to camera lens (dz={dz:.1f}px < 120px) at {t_ms}ms, causing extreme scale pop.",
+                        "Keep 3D layer z at least 150+ units in front of camera z.",
+                    )
                 focal = (H / 2.0) / max(0.05, math.tan(math.radians(max(5.0, min(160.0, fov)) / 2.0)))
                 proj_s = focal / dz
                 proj_x = W / 2.0 + (wx - cam_x) * proj_s
@@ -587,13 +697,14 @@ def audit_scene(
                 content_el = l.find("content")
                 txt = (content_el.text or "").strip() if content_el is not None else ""
                 wrap_w = float(l.attrib.get("wrapWidth", str(W * 0.85)))
-                est_w = min(wrap_w, max(px_sz * 1.5, len(txt) * px_sz * 0.58))
-                n_lines = max(1, txt.count("\n") + 1, int(math.ceil((len(txt) * px_sz * 0.58) / max(1.0, wrap_w))))
-                est_h = n_lines * px_sz * 1.25
+                est_w, est_h = _measure_text_px(l, txt, px_sz, wrap_w)
                 ew = abs((est_w / 2.0) * wsx * proj_s)
                 eh = abs((est_h / 2.0) * wsy * proj_s)
                 bbox = (proj_x - ew, proj_y - eh, proj_x + ew, proj_y + eh)
                 active_text_boxes.append((lid, lbl, bbox))
+
+            if is_3d_layer:
+                active_3d_planes.append((lid, lbl, wz, bbox))
 
             x0, y0, x1, y1 = bbox
             box_area = max(1e-6, (x1 - x0) * (y1 - y0))
@@ -660,6 +771,30 @@ def audit_scene(
                         bbox=(ix0, iy0, ix1, iy1),
                     )
                     flagged_boxes_by_t.setdefault(int(t_ms), []).append((ix0, iy0, ix1, iy1, f"OVLP {id1}/{id2}"))
+
+        # 3D Z-fighting detection when depthOrder="true" (two overlapping 3D planes at identical Z)
+        if depth_order and len(active_3d_planes) >= 2:
+            for i in range(len(active_3d_planes)):
+                id1, lb1, z1, b1 = active_3d_planes[i]
+                for j in range(i + 1, len(active_3d_planes)):
+                    id2, lb2, z2, b2 = active_3d_planes[j]
+                    if abs(z1 - z2) > 0.5:
+                        continue
+                    el1, el2 = by_id.get(id1), by_id.get(id2)
+                    if el1 is not None and el2 is not None and el1.tag == "text" and el2.tag == "text":
+                        c1 = (el1.findtext("content") or "").strip()
+                        c2 = (el2.findtext("content") or "").strip()
+                        if c1 and c1 == c2:
+                            continue
+                    ix0, iy0 = max(b1[0], b2[0]), max(b1[1], b2[1])
+                    ix1, iy1 = min(b1[2], b2[2]), min(b1[3], b2[3])
+                    if ix1 > ix0 + 12 and iy1 > iy0 + 12:
+                        add_issue(
+                            "warn", "Z_FIGHTING_3D", f"{id1}+{id2}", f"{lb1} vs {lb2}", int(t_ms),
+                            f"3D layers {id1} ('{lb1}') and {id2} ('{lb2}') overlap at identical depth z={z1:.1f} at {t_ms}ms (risk of Z-fighting when camera tilts).",
+                            "Separate their Z depths by at least 2-10 units (e.g. z=0 and z=-5).",
+                            bbox=(ix0, iy0, ix1, iy1),
+                        )
 
     # Lifecycle-aware visibility & double-offset evaluation (never false-alarms on slide-in/slide-out animations)
     for lid, st_info in layer_vis_stats.items():
