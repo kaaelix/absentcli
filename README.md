@@ -10,7 +10,7 @@ Uses the C++20 + Skia renderer from [Comett1225/AbsentMotion](https://github.com
 
 ![Reference-guided edit rendered with absentcli](examples/reference_demo.webp)
 
-*Reference-guided edit rendered with `absentcli` using Gemini 4 Neon ([full video with audio](examples/reference_demo.mp4)).*
+*Reference-guided edit rendered with `absentcli` using Gemini 4 Neon ([full video with audio](examples/reference_demo.mp4) · [project `.amproj`](examples/reference_demo.amproj)).*
 
 ## Layout
 
