@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import math
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -1193,6 +1194,30 @@ def inspect_layer(scene_path: Path, layer_id: int) -> Dict[str, Any]:
 ADD_LAYER_KINDS = ("image", "video", "text", "shape", "null", "camera", "audio", "model", "light")
 
 
+def _resolve_target_container(root: ET.Element, group_id: Optional[int]) -> ET.Element:
+    if group_id is None:
+        return root
+    _, grp, _ = _find_layer(root, int(group_id))
+    if grp is None:
+        raise ValueError(f"Group layer id={group_id} not found.")
+    if grp.tag != "embedScene":
+        raise ValueError(f"Layer id={group_id} is <{grp.tag}>, expected <embedScene> for group_id.")
+    inner = grp.find("scene")
+    if inner is None:
+        inner = ET.SubElement(grp, "scene", {
+            "title": grp.attrib.get("label", "Group"),
+            "width": root.attrib.get("width", "1080"),
+            "height": root.attrib.get("height", "1080"),
+            "exportWidth": root.attrib.get("width", "1080"),
+            "exportHeight": root.attrib.get("height", "1080"),
+            "bgcolor": "#00000000",
+            "totalTime": root.attrib.get("totalTime", "5000"),
+            "fps": root.attrib.get("fps", "30"),
+            "retime": "off",
+        })
+    return inner
+
+
 def add_layer(
     scene_path: Path,
     out_path: Path,
@@ -1216,6 +1241,7 @@ def add_layer(
     fade_in_ms: int = 0,
     fade_out_ms: int = 0,
     keep_pitch: bool = True,
+    group_id: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Add a new layer (image, video, text, shape, null, camera, audio, model, light) directly into `scene.xml`."""
     k = kind.strip().lower()
@@ -1317,14 +1343,18 @@ def add_layer(
     else:
         raise ValueError(f"Unsupported layer kind: {k}")
 
+    target_container = _resolve_target_container(root, group_id)
     if insert_index is not None:
-        idx = max(0, min(len(root), int(insert_index)))
-        root.insert(idx, el)
+        idx = max(0, min(len(target_container), int(insert_index)))
+        target_container.insert(idx, el)
     else:
-        root.append(el)
+        target_container.append(el)
 
     _write_xml(tree, out_path)
-    return {"action": "add", "kind": k, "id": new_id, "label": lbl, "startTime": st, "endTime": et, "output": str(out_path)}
+    out_res: Dict[str, Any] = {"action": "add", "kind": k, "id": new_id, "label": lbl, "startTime": st, "endTime": et, "output": str(out_path)}
+    if group_id is not None:
+        out_res["groupId"] = int(group_id)
+    return out_res
 
 
 def add_effect_to_layer(
@@ -1333,6 +1363,9 @@ def add_effect_to_layer(
     layer_id: int,
     effect_query: str,
     params: Optional[Dict[str, str]] = None,
+    hidden: Optional[bool] = None,
+    locally_applied: Optional[bool] = None,
+    apply_to_children: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """Attach any of the 251 AbsentMotion effects (or AM alias) with valid default + overridden params to a layer."""
     from .effects_db import get_effect_schema
@@ -1348,7 +1381,14 @@ def add_effect_to_layer(
         raise ValueError(f"Layer id={layer_id} not found in {scene_path}")
 
     overrides = params or {}
-    ef_el = ET.SubElement(layer, "effect", {"id": schema["absentId"]})
+    ef_attrs: Dict[str, str] = {"id": schema["absentId"]}
+    if hidden is True:
+        ef_attrs["hidden"] = "true"
+    if locally_applied is True:
+        ef_attrs["locallyApplied"] = "true"
+    if apply_to_children is True:
+        ef_attrs["applyToChildren"] = "true"
+    ef_el = ET.SubElement(layer, "effect", ef_attrs)
     applied: Dict[str, str] = {}
     for p in schema["params"]:
         pid = p["id"]
@@ -1361,23 +1401,94 @@ def add_effect_to_layer(
             ET.SubElement(ef_el, "property", {"name": k, "type": "float", "value": str(v)})
             applied[k] = str(v)
 
+    ef_idx = len(layer.findall("effect")) - 1
     _write_xml(tree, out_path)
     return {
         "action": "add-fx",
         "layerId": layer_id,
         "effectId": schema["absentId"],
         "effectName": schema["name"],
+        "effectIndex": ef_idx,
         "params": applied,
         "output": str(out_path),
     }
 
 
+def remove_effect_from_layer(
+    scene_path: Path,
+    out_path: Path,
+    layer_id: int,
+    effect_id: str,
+    effect_index: int = 0,
+    remove_all: bool = False,
+) -> Dict[str, Any]:
+    """Remove one matching `<effect>` (by `effect_index`) or all matching effects from a layer."""
+    tree = _load_tree(scene_path)
+    root = tree.getroot()
+    _, layer, _ = _find_layer(root, layer_id)
+    if layer is None:
+        raise ValueError(f"Layer id={layer_id} not found in {scene_path}")
+
+    removed_ids: List[str] = []
+    if remove_all:
+        matches = _find_all_effect_elements(layer, effect_id)
+        for ef in matches:
+            removed_ids.append(ef.attrib.get("id", ""))
+            layer.remove(ef)
+    else:
+        ef = _find_effect_element(layer, effect_id, effect_index=effect_index)
+        if ef is None:
+            raise ValueError(f"Effect '{effect_id}' (index={effect_index}) not found on layer id={layer_id}.")
+        removed_ids.append(ef.attrib.get("id", ""))
+        layer.remove(ef)
+
+    _write_xml(tree, out_path)
+    return {"action": "remove-fx", "layerId": layer_id, "removed": removed_ids, "count": len(removed_ids), "output": str(out_path)}
+
+
+def update_effect_flags(
+    scene_path: Path,
+    out_path: Path,
+    layer_id: int,
+    effect_id: str,
+    effect_index: int = 0,
+    hidden: Optional[bool] = None,
+    locally_applied: Optional[bool] = None,
+    apply_to_children: Optional[bool] = None,
+) -> Dict[str, Any]:
+    """Toggle `hidden`, `locallyApplied`, or `applyToChildren` attributes on an existing `<effect>`."""
+    tree = _load_tree(scene_path)
+    root = tree.getroot()
+    _, layer, _ = _find_layer(root, layer_id)
+    if layer is None:
+        raise ValueError(f"Layer id={layer_id} not found in {scene_path}")
+    ef = _find_effect_element(layer, effect_id, effect_index=effect_index)
+    if ef is None:
+        raise ValueError(f"Effect '{effect_id}' (index={effect_index}) not found on layer id={layer_id}.")
+
+    updated: Dict[str, bool] = {}
+    for attr_name, flag_val in (("hidden", hidden), ("locallyApplied", locally_applied), ("applyToChildren", apply_to_children)):
+        if flag_val is not None:
+            on = bool(flag_val)
+            if on:
+                ef.attrib[attr_name] = "true"
+            else:
+                ef.attrib.pop(attr_name, None)
+            updated[attr_name] = on
+
+    _write_xml(tree, out_path)
+    return {"action": "fx-flags", "layerId": layer_id, "effectId": ef.attrib.get("id", ""), "effectIndex": effect_index, "updated": updated, "output": str(out_path)}
+
+
 TRANSFORM_CHANNELS = ("location", "scale", "rotation", "opacity", "pivot", "tilt", "skew")
 LAYER_ATTR_PROPS = (
     "label", "blending", "src", "fillImage", "fillVideo",
-    "align", "wrapWidth", "_fontPath", "_fontFamily",
+    "align", "wrapWidth", "font", "_fontPath", "_fontFamily",
+    "_fontWeight", "_fontItalic", "_fontAxes", "_fontVariation",
+    "_letterSpacing", "_lineSpacing",
     "speed", "inTime", "outTime", "loop", "keepPitch", "fadeIn", "fadeOut",
-    "mediaFillMode", "s",
+    "mediaFillMode", "s", "pose",
+    "pathLayer", "textMetrics", "mixPieces", "noiseId", "blendSource", "retimeLength",
 )
 
 AUDIO_FX_DEFAULTS: Dict[str, Dict[str, str]] = {
@@ -1436,6 +1547,79 @@ def add_audio_effect_to_layer(
     }
 
 
+def remove_audio_effect_from_layer(
+    scene_path: Path,
+    out_path: Path,
+    layer_id: int,
+    fx_type: str,
+    fx_index: int = 0,
+    remove_all: bool = False,
+) -> Dict[str, Any]:
+    """Remove one or all matching `<fx type=\"...\"/>` DSP nodes from an `<audio>` layer's `<audioEffects>` rack."""
+    key = fx_type.strip().lower()
+    tree = _load_tree(scene_path)
+    root = tree.getroot()
+    _, layer, _ = _find_layer(root, layer_id)
+    if layer is None:
+        raise ValueError(f"Layer id={layer_id} not found in {scene_path}")
+    if layer.tag != "audio":
+        raise ValueError(f"Layer id={layer_id} is <{layer.tag}>, expected <audio> for remove-audio-fx.")
+    rack = layer.find("audioEffects")
+    if rack is None:
+        raise ValueError(f"Layer id={layer_id} has no <audioEffects> rack.")
+
+    matches = [fx for fx in rack.findall("fx") if fx.attrib.get("type", "").lower() == key]
+    if not matches:
+        raise ValueError(f"Audio effect '{fx_type}' not found on layer id={layer_id}.")
+    removed = 0
+    if remove_all:
+        for fx in matches:
+            rack.remove(fx)
+            removed += 1
+    else:
+        try:
+            target = matches[fx_index]
+        except IndexError:
+            raise ValueError(f"Audio effect '{fx_type}' index={fx_index} out of range on layer id={layer_id}.")
+        rack.remove(target)
+        removed = 1
+
+    _write_xml(tree, out_path)
+    return {"action": "remove-audio-fx", "layerId": layer_id, "fxType": key, "removed": removed, "output": str(out_path)}
+
+
+def _apply_model_materials(layer: ET.Element, materials: List[Dict[str, Any]]) -> List[int]:
+    """Apply or remove `<material index=\"N\" [picture=\"...\"] [tint=\"#AARRGGBB\"]/>` overrides on a 3D `<model>` layer (`scene.cpp:588-596`)."""
+    if layer.tag != "model":
+        raise ValueError(f"Material overrides require a <model> layer, got <{layer.tag}>.")
+    touched: List[int] = []
+    for spec in materials:
+        if not isinstance(spec, dict):
+            continue
+        idx = int(spec.get("index", 0))
+        existing = [m for m in layer.findall("material") if m.attrib.get("index") == str(idx)]
+        if spec.get("remove"):
+            for m in existing:
+                layer.remove(m)
+            touched.append(idx)
+            continue
+        mat_el = existing[0] if existing else ET.SubElement(layer, "material", {"index": str(idx)})
+        if spec.get("picture") is not None or spec.get("texture") is not None:
+            pic = str(spec.get("picture", spec.get("texture")))
+            if pic:
+                mat_el.attrib["picture"] = pic
+            else:
+                mat_el.attrib.pop("picture", None)
+        if spec.get("tint") is not None:
+            t_val = str(spec["tint"])
+            if t_val:
+                mat_el.attrib["tint"] = _norm_argb(t_val)
+            else:
+                mat_el.attrib.pop("tint", None)
+        touched.append(idx)
+    return touched
+
+
 def _bezier_expr(vals: List[float]) -> str:
     return f"cubicBezier {vals[0]} {vals[1]} {vals[2]} {vals[3]}"
 
@@ -1457,29 +1641,35 @@ def _resolve_easing_value(easing: Optional[str], t: float) -> Optional[str]:
     return raw
 
 
-def _find_effect_element(layer: ET.Element, effect_id: str) -> Optional[ET.Element]:
+def _find_all_effect_elements(layer: ET.Element, effect_id: str) -> List[ET.Element]:
     q = effect_id.strip().lower()
     if not q:
-        return None
+        return []
     effects = layer.findall("effect")
-    for ef in effects:
-        eid = ef.attrib.get("id", "").lower()
-        if eid == q or eid.endswith("." + q):
-            return ef
+    exact = [ef for ef in effects if ef.attrib.get("id", "").lower() == q or ef.attrib.get("id", "").lower().endswith("." + q)]
+    if exact:
+        return exact
     try:
         from .effects_db import get_effect_schema
         schema = get_effect_schema(effect_id)
         if schema:
             target_id = schema["absentId"].lower()
-            for ef in effects:
-                if ef.attrib.get("id", "").lower() == target_id:
-                    return ef
+            by_schema = [ef for ef in effects if ef.attrib.get("id", "").lower() == target_id]
+            if by_schema:
+                return by_schema
     except Exception:
         pass
-    for ef in effects:
-        if q in ef.attrib.get("id", "").lower():
-            return ef
-    return None
+    return [ef for ef in effects if q in ef.attrib.get("id", "").lower()]
+
+
+def _find_effect_element(layer: ET.Element, effect_id: str, effect_index: int = 0) -> Optional[ET.Element]:
+    matches = _find_all_effect_elements(layer, effect_id)
+    if not matches:
+        return None
+    try:
+        return matches[effect_index]
+    except IndexError:
+        return None
 
 
 def _guess_prop_type(value: str, prop: str) -> str:
@@ -1552,24 +1742,60 @@ _FOCUS_BLUR_DEFAULTS = {"strength": "0.22", "depth-of-field": "280.0", "distance
 _FOG_DEFAULTS = {"color": "#ff000000", "near-z": "1250.0", "far-z": "3750.0"}
 
 
+_STYLE_SUBPROP_RE = re.compile(
+    r"^(path-stroke|stroke|border|shadow)(?:\[(\d+)\])?[./](color|size|width|opacity|hardness|offset)$",
+    re.I,
+)
+
+
+def _ensure_style_block(layer: ET.Element, block: str, index: int = 0) -> ET.Element:
+    tag = "path-stroke" if block in ("path-stroke", "stroke") else block
+    existing = layer.findall(tag)
+    if tag == "border":
+        while len(existing) <= max(0, index):
+            bd = ET.SubElement(layer, "border", {"enabled": "true", "direction": "outside"})
+            ET.SubElement(bd, "color", {"value": "#ffffffff"})
+            ET.SubElement(bd, "size", {"value": "6.0"})
+            ET.SubElement(bd, "opacity", {"value": "1.0"})
+            ET.SubElement(bd, "hardness", {"value": "1.0"})
+            ET.SubElement(bd, "offset", {"value": "0.0,0.0"})
+            existing.append(bd)
+        return existing[index]
+    if existing:
+        return existing[0]
+    if tag == "path-stroke":
+        ps = ET.SubElement(layer, "path-stroke", {"enabled": "true", "direction": "centered", "cap": "round", "join": "round"})
+        ET.SubElement(ps, "color", {"value": "#ffffffff"})
+        ET.SubElement(ps, "size", {"value": "6.0"})
+        return ps
+    sd = ET.SubElement(layer, "shadow", {"enabled": "true", "direction": "outside"})
+    ET.SubElement(sd, "color", {"value": "#ff000000"})
+    ET.SubElement(sd, "size", {"value": "20.0"})
+    ET.SubElement(sd, "opacity", {"value": "0.65"})
+    ET.SubElement(sd, "hardness", {"value": "0.4"})
+    ET.SubElement(sd, "offset", {"value": "0.0,8.0"})
+    return sd
+
+
 def _resolve_or_create_prop_el(
     layer: ET.Element,
     prop: str,
     value_hint: str,
     effect_id: Optional[str] = None,
     prop_type: Optional[str] = None,
+    effect_index: int = 0,
 ) -> Tuple[ET.Element, str]:
     p = prop.strip()
     if effect_id:
-        ef = _find_effect_element(layer, effect_id)
+        ef = _find_effect_element(layer, effect_id, effect_index=effect_index)
         if ef is None:
-            raise ValueError(f"Effect '{effect_id}' not found on layer id={layer.attrib.get('id')}.")
+            raise ValueError(f"Effect '{effect_id}' (index={effect_index}) not found on layer id={layer.attrib.get('id')}.")
         for el in ef.findall("property"):
             if el.attrib.get("name") == p:
-                return el, f"effect:{ef.attrib.get('id')}.{p}"
+                return el, f"effect:{ef.attrib.get('id')}[{effect_index}].{p}"
         ptype = prop_type or _guess_prop_type(value_hint, p)
         el = ET.SubElement(ef, "property", {"name": p, "type": ptype})
-        return el, f"effect:{ef.attrib.get('id')}.{p}"
+        return el, f"effect:{ef.attrib.get('id')}[{effect_index}].{p}"
 
     cam_key = _CAMERA_SUBPROP_MAP.get(p.lower())
     if cam_key is not None:
@@ -1582,6 +1808,19 @@ def _resolve_or_create_prop_el(
         if ch is None:
             ch = ET.SubElement(blk_el, child_tag)
         return ch, f"{block}.{child_tag}"
+
+    sm = _STYLE_SUBPROP_RE.match(p)
+    if sm:
+        blk_raw = sm.group(1).lower()
+        idx_val = int(sm.group(2)) if sm.group(2) is not None else 0
+        child_raw = sm.group(3).lower()
+        child_tag = "size" if child_raw == "width" else child_raw
+        blk_el = _ensure_style_block(layer, blk_raw, index=idx_val)
+        ch = blk_el.find(child_tag)
+        if ch is None:
+            ch = ET.SubElement(blk_el, child_tag)
+        desc_blk = f"{blk_el.tag}[{idx_val}]" if blk_el.tag == "border" and idx_val > 0 else blk_el.tag
+        return ch, f"{desc_blk}.{child_tag}"
 
     if p in TRANSFORM_CHANNELS:
         tr = layer.find("transform")
@@ -1626,8 +1865,9 @@ def set_layer_property(
     value: str,
     effect_id: Optional[str] = None,
     prop_type: Optional[str] = None,
+    effect_index: int = 0,
 ) -> Dict[str, Any]:
-    """Set a static property on an existing layer: transform channel, text content, fillColor, camera focus-blur/fog, attribute, or effect param."""
+    """Set a static property on an existing layer: transform channel, text content, fillColor, camera focus-blur/fog, style sub-prop, attribute, or effect param."""
     tree = _load_tree(scene_path)
     root = tree.getroot()
     _, layer, _ = _find_layer(root, layer_id)
@@ -1660,9 +1900,9 @@ def set_layer_property(
         layer.attrib[p] = val
         target_desc = f"attr.{p}"
     else:
-        if not effect_id and (pl in ("fog.color", "fog/color", "fog_color", "fillcolor", "color")):
+        if not effect_id and (pl.endswith(".color") or pl.endswith("/color") or pl in ("fog_color", "fillcolor", "color")):
             val = _norm_argb(val)
-        el, target_desc = _resolve_or_create_prop_el(layer, p, val, effect_id=effect_id, prop_type=prop_type)
+        el, target_desc = _resolve_or_create_prop_el(layer, p, val, effect_id=effect_id, prop_type=prop_type, effect_index=effect_index)
         for kf in list(el.findall("kf")):
             el.remove(kf)
         el.attrib["value"] = val
@@ -1688,8 +1928,9 @@ def set_layer_keyframe(
     effect_id: Optional[str] = None,
     prop_type: Optional[str] = None,
     clear: bool = False,
+    effect_index: int = 0,
 ) -> Dict[str, Any]:
-    """Add or update a sorted `<kf t=\"...\" v=\"...\" [e=\"...\"]/>` on any layer transform or effect property."""
+    """Add or update a sorted `<kf t=\"...\" v=\"...\" [e=\"...\"]/>` on any layer transform, camera, style, or effect property."""
     tree = _load_tree(scene_path)
     root = tree.getroot()
     _, layer, _ = _find_layer(root, layer_id)
@@ -1698,9 +1939,12 @@ def set_layer_keyframe(
 
     tn = max(0.0, min(1.0, float(t)))
     val = str(value)
+    pl = prop.strip().lower()
+    if not effect_id and (pl.endswith(".color") or pl.endswith("/color") or pl in ("fog_color", "fillcolor", "color")):
+        val = _norm_argb(val)
     ease_str = _resolve_easing_value(easing, tn)
 
-    el, target_desc = _resolve_or_create_prop_el(layer, prop, val, effect_id=effect_id, prop_type=prop_type)
+    el, target_desc = _resolve_or_create_prop_el(layer, prop, val, effect_id=effect_id, prop_type=prop_type, effect_index=effect_index)
     el.attrib.pop("value", None)
 
     if clear:
@@ -2190,13 +2434,13 @@ def _apply_layer_styles(layer: ET.Element, op: Dict[str, Any]) -> List[str]:
         applied.append("path-stroke")
 
     if op.get("border_color") is not None or op.get("border_width") is not None:
-        bd = layer.find("border")
+        bd = None if op.get("border_append") else layer.find("border")
         if bd is None:
             bd = ET.SubElement(layer, "border")
         bd.attrib["enabled"] = "true"
         bd.attrib["direction"] = str(op.get("border_direction", bd.attrib.get("direction", "outside")))
         if op.get("border_color") is not None:
-            (bd.find("color") or ET.SubElement(bd, "color")).attrib["value"] = str(op["border_color"])
+            (bd.find("color") or ET.SubElement(bd, "color")).attrib["value"] = _norm_argb(str(op["border_color"]))
         if op.get("border_width") is not None:
             (bd.find("size") or ET.SubElement(bd, "size")).attrib["value"] = f"{float(op['border_width']):.2f}"
         elif bd.find("size") is None:
@@ -2206,6 +2450,23 @@ def _apply_layer_styles(layer: ET.Element, op: Dict[str, Any]) -> List[str]:
         (bd.find("offset") or ET.SubElement(bd, "offset")).attrib["value"] = str(op.get("border_offset", "0.0,0.0"))
         applied.append("border")
 
+    if isinstance(op.get("borders"), list):
+        for old_bd in list(layer.findall("border")):
+            layer.remove(old_bd)
+        for b_cfg in op["borders"]:
+            if not isinstance(b_cfg, dict):
+                continue
+            bd = ET.SubElement(layer, "border", {
+                "enabled": "true" if b_cfg.get("enabled", True) else "false",
+                "direction": str(b_cfg.get("direction", "outside")),
+            })
+            ET.SubElement(bd, "color", {"value": _norm_argb(str(b_cfg.get("color", "#ffffffff")))})
+            ET.SubElement(bd, "size", {"value": f"{float(b_cfg.get('width', b_cfg.get('size', 6.0))):.2f}"})
+            ET.SubElement(bd, "opacity", {"value": f"{float(b_cfg.get('opacity', 1.0)):.2f}"})
+            ET.SubElement(bd, "hardness", {"value": f"{float(b_cfg.get('hardness', 1.0)):.2f}"})
+            ET.SubElement(bd, "offset", {"value": _format_vec2(b_cfg.get("offset", "0.0,0.0"), scalar_dup=False)})
+        applied.append(f"borders({len(op['borders'])})")
+
     sh = op.get("shadow")
     if isinstance(sh, dict):
         sd = layer.find("shadow")
@@ -2213,11 +2474,11 @@ def _apply_layer_styles(layer: ET.Element, op: Dict[str, Any]) -> List[str]:
             sd = ET.SubElement(layer, "shadow")
         sd.attrib["enabled"] = "true"
         sd.attrib["direction"] = str(sh.get("direction", "outside"))
-        (sd.find("color") or ET.SubElement(sd, "color")).attrib["value"] = str(sh.get("color", "#ff000000"))
+        (sd.find("color") or ET.SubElement(sd, "color")).attrib["value"] = _norm_argb(str(sh.get("color", "#ff000000")))
         (sd.find("size") or ET.SubElement(sd, "size")).attrib["value"] = f"{float(sh.get('size', 20.0)):.2f}"
         (sd.find("opacity") or ET.SubElement(sd, "opacity")).attrib["value"] = f"{float(sh.get('opacity', 0.65)):.2f}"
         (sd.find("hardness") or ET.SubElement(sd, "hardness")).attrib["value"] = f"{float(sh.get('hardness', 0.4)):.2f}"
-        (sd.find("offset") or ET.SubElement(sd, "offset")).attrib["value"] = str(sh.get("offset", "0.0,8.0"))
+        (sd.find("offset") or ET.SubElement(sd, "offset")).attrib["value"] = _format_vec2(sh.get("offset", "0.0,8.0"), scalar_dup=False)
         applied.append("shadow")
 
     return applied
@@ -2479,8 +2740,128 @@ def set_scene_attributes(
     return {"action": "set-scene", "updated": updated, "output": str(out_path)}
 
 
+def add_scene_bookmarks(
+    scene_path: Path,
+    out_path: Path,
+    times_ms: List[int],
+    clear: bool = False,
+) -> Dict[str, Any]:
+    """Add sorted `<bookmark t="..."/>` beat markers to root `<scene>`."""
+    tree = _load_tree(scene_path)
+    root = tree.getroot()
+    if clear:
+        for bm in list(root.findall("bookmark")):
+            root.remove(bm)
+    existing = {int(float(bm.attrib.get("t", "-1"))) for bm in root.findall("bookmark") if bm.attrib.get("t")}
+    added: List[int] = []
+    for t_ms in sorted(set(max(0, int(round(t))) for t in times_ms)):
+        if t_ms not in existing:
+            ET.SubElement(root, "bookmark", {"t": str(t_ms)})
+            existing.add(t_ms)
+            added.append(t_ms)
+    _write_xml(tree, out_path)
+    return {"action": "add-bookmarks", "added": len(added), "total": len(existing), "timesMs": added, "output": str(out_path)}
+
+
+def link_layer_property(
+    scene_path: Path,
+    out_path: Path,
+    layer_id: int,
+    prop: str,
+    source_id: int,
+    source_prop: str,
+    source_kind: str = "transform",
+    source_effect: Any = None,
+    component: int = 0,
+    source_component: int = 0,
+    multiply: float = 1.0,
+    add: float = 0.0,
+    delay: float = 0.0,
+    fallback: float = 0.0,
+    effect_id: Optional[str] = None,
+    effect_index: int = 0,
+    prop_type: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Attach a native `<valueLink>` driving a layer property from another layer's transform or effect property (`scene.cpp:300-321`)."""
+    tree = _load_tree(scene_path)
+    root = tree.getroot()
+    _, layer, _ = _find_layer(root, layer_id)
+    if layer is None:
+        raise ValueError(f"Target layer id={layer_id} not found in {scene_path}")
+    _, src_layer, _ = _find_layer(root, source_id)
+    if src_layer is None:
+        raise ValueError(f"Source layer id={source_id} not found in {scene_path}")
+
+    el, target_desc = _resolve_or_create_prop_el(layer, prop, "0", effect_id=effect_id, prop_type=prop_type, effect_index=effect_index)
+
+    skind = source_kind.strip().lower()
+    src_eff_idx = -1
+    if source_effect is not None:
+        skind = "effect"
+        if isinstance(source_effect, int):
+            src_eff_idx = source_effect
+        elif isinstance(source_effect, str) and source_effect.lstrip("-").isdigit():
+            src_eff_idx = int(source_effect)
+        else:
+            src_ef = _find_effect_element(src_layer, str(source_effect))
+            if src_ef is None:
+                raise ValueError(f"Source effect '{source_effect}' not found on layer id={source_id}.")
+            src_eff_idx = src_layer.findall("effect").index(src_ef)
+
+    comp_i = max(0, min(2, int(component)))
+    scomp_i = max(0, min(2, int(source_component)))
+    for old_vl in list(el.findall("valueLink")):
+        if int(float(old_vl.attrib.get("component", "0"))) == comp_i:
+            el.remove(old_vl)
+    if len(el.findall("valueLink")) >= 3:
+        raise ValueError(f"Property '{target_desc}' already has 3 <valueLink> bindings (AbsentMotion engine max).")
+
+    vl_attrs: Dict[str, str] = {
+        "layer": str(int(source_id)),
+        "kind": skind,
+        "property": str(source_prop),
+        "component": str(comp_i),
+        "sourceComponent": str(scomp_i),
+        "multiply": f"{float(multiply):.6g}",
+        "add": f"{float(add):.6g}",
+        "delay": f"{float(delay):.6g}",
+        "fallback": f"{float(fallback):.6g}",
+    }
+    if skind == "effect":
+        vl_attrs["effect"] = str(src_eff_idx)
+    ET.SubElement(el, "valueLink", vl_attrs)
+
+    _write_xml(tree, out_path)
+    return {"action": "link", "layerId": layer_id, "target": target_desc, "sourceLayerId": source_id, "source": f"{skind}:{source_prop}", "valueLink": vl_attrs, "output": str(out_path)}
+
+
+def unlink_layer_property(
+    scene_path: Path,
+    out_path: Path,
+    layer_id: int,
+    prop: str,
+    component: Optional[int] = None,
+    effect_id: Optional[str] = None,
+    effect_index: int = 0,
+) -> Dict[str, Any]:
+    """Remove `<valueLink>` bindings from a layer property (all or a specific component)."""
+    tree = _load_tree(scene_path)
+    root = tree.getroot()
+    _, layer, _ = _find_layer(root, layer_id)
+    if layer is None:
+        raise ValueError(f"Layer id={layer_id} not found in {scene_path}")
+    el, target_desc = _resolve_or_create_prop_el(layer, prop, "0", effect_id=effect_id, effect_index=effect_index)
+    removed = 0
+    for vl in list(el.findall("valueLink")):
+        if component is None or int(float(vl.attrib.get("component", "0"))) == int(component):
+            el.remove(vl)
+            removed += 1
+    _write_xml(tree, out_path)
+    return {"action": "unlink", "layerId": layer_id, "target": target_desc, "removed": removed, "output": str(out_path)}
+
+
 def _add_svg_or_path_in_tree(tree: ET.ElementTree, op: Dict[str, Any]) -> Dict[str, Any]:
-    """Insert a custom SVG vector path (`d` / `path_data`) or external `.svg` file directly into the scene tree."""
+    """Insert a custom SVG vector path (`d` / `path_data` / multi-`contours` with `fill_rule`) or external `.svg` file directly into the scene tree or an `<embedScene>` group."""
     from .android_tools import import_svg_to_xml
     from .effects_db import get_effect_schema
 
@@ -2492,13 +2873,16 @@ def _add_svg_or_path_in_tree(tree: ET.ElementTree, op: Dict[str, Any]) -> Dict[s
     st = int(op.get("start_ms", 0))
     et = int(op["end_ms"]) if op.get("end_ms") is not None else total_ms
     parent_id = op.get("parent_id")
+    group_id = int(op["group_id"]) if op.get("group_id") is not None else None
+    target_container = _resolve_target_container(root, group_id)
     is_3d = bool(op.get("three_d", False))
     lz = float(op.get("z", 0.0))
 
     raw_d = op.get("d") or op.get("path_data") or op.get("pathData")
+    contours = op.get("contours")
     svg_file = op.get("svg") or op.get("src")
 
-    if raw_d:
+    if raw_d or (isinstance(contours, list) and contours):
         nid = _next_id(used, int(op["id"]) if op.get("id") is not None else None)
         has_fill = op.get("fill_color") is not None or op.get("color") is not None or isinstance(op.get("gradient"), dict)
         fill_type = str(op.get("fill_type") or ("gradient" if isinstance(op.get("gradient"), dict) else ("color" if has_fill else "none")))
@@ -2516,7 +2900,7 @@ def _add_svg_or_path_in_tree(tree: ET.ElementTree, op: Dict[str, Any]) -> Dict[s
             attrs["threeD"] = "true"
         if op.get("blending"):
             attrs["blending"] = str(op["blending"])
-        el = ET.SubElement(root, "shape", attrs)
+        el = ET.SubElement(target_container, "shape", attrs)
         tr = ET.SubElement(el, "transform")
         lx = float(op["x"]) if op.get("x") is not None else (0.0 if parent_id is not None else w / 2.0)
         ly = float(op["y"]) if op.get("y") is not None else (0.0 if parent_id is not None else h / 2.0)
@@ -2524,10 +2908,25 @@ def _add_svg_or_path_in_tree(tree: ET.ElementTree, op: Dict[str, Any]) -> Dict[s
         _apply_inline_transform(el, op, float(w), float(h), int(parent_id) if parent_id is not None else None)
         if fill_type == "color":
             ET.SubElement(el, "fillColor", {"value": _norm_argb(str(op.get("fill_color") or op.get("color") or "#ffffffff"))})
-        p_attrs = {"d": str(raw_d)}
+        p_attrs: Dict[str, str] = {}
+        if raw_d:
+            p_attrs["d"] = str(raw_d)
         if op.get("closed") is not None:
             p_attrs["closed"] = "true" if op["closed"] else "false"
-        ET.SubElement(el, "path", p_attrs)
+        fill_rule = op.get("fill_rule", op.get("fillRule"))
+        if fill_rule:
+            p_attrs["fillRule"] = str(fill_rule)
+        p_el = ET.SubElement(el, "path", p_attrs)
+        if isinstance(contours, list):
+            for c_spec in contours:
+                if not isinstance(c_spec, dict) or not (c_spec.get("d") or c_spec.get("path_data")):
+                    continue
+                ca: Dict[str, str] = {"d": str(c_spec.get("d") or c_spec.get("path_data"))}
+                if c_spec.get("closed") is not None:
+                    ca["closed"] = "true" if c_spec["closed"] else "false"
+                if c_spec.get("exclude") is not None:
+                    ca["exclude"] = "true" if c_spec["exclude"] else "false"
+                ET.SubElement(p_el, "contour", ca)
         _apply_layer_styles(el, op)
     elif svg_file:
         imp = import_svg_to_xml(Path(str(svg_file)), width=w, height=h, dur_sec=max(0.1, (et - st) / 1000.0), base_id=max(used, default=499) + 1)
@@ -2545,9 +2944,9 @@ def _add_svg_or_path_in_tree(tree: ET.ElementTree, op: Dict[str, Any]) -> Dict[s
             el.attrib["blending"] = str(op["blending"])
         _apply_inline_transform(el, op, float(w), float(h), int(parent_id) if parent_id is not None else None)
         _apply_layer_styles(el, op)
-        root.append(el)
+        target_container.append(el)
     else:
-        raise ValueError("add-svg / add-path requires 'd' (or 'path_data') or 'svg' file path.")
+        raise ValueError("add-svg / add-path requires 'd' (or 'path_data'), 'contours', or 'svg' file path.")
 
     # Optional validated effects (e.g. absent.drawingprogress for trim-path animation)
     for ef_spec in list(op.get("effects") or []):
@@ -2587,6 +2986,8 @@ def apply_batch_ops(
         build_camera3d_rig,
         build_camera_sequence_waypoints,
         build_dual_phase_xml,
+        build_shape_morph_xml,
+        build_speedramp_xml,
         build_velocity_rig,
     )
 
@@ -2618,7 +3019,7 @@ def apply_batch_ops(
         for idx_op, raw_op in enumerate(ops):
             op = dict(raw_op)
             save_as = op.pop("save_as", None)
-            for rk in ("id", "parent_id", "ungroup_id", "to_ids", "layer_ids", "ids", "from_id"):
+            for rk in ("id", "parent_id", "group_id", "source_id", "path_layer", "pathLayer", "ungroup_id", "to_ids", "layer_ids", "ids", "from_id"):
                 if rk in op and op[rk] is not None:
                     op[rk] = _resolve_ref(op[rk])
 
@@ -2644,8 +3045,9 @@ def apply_batch_ops(
                 )
             elif act == "add":
                 font_val = op.get("font")
-                f_path = op.get("font_path") or (font_val if font_val and (str(font_val).endswith((".ttf", ".otf")) or "/" in str(font_val) or "\\" in str(font_val)) else None)
-                f_fam = op.get("font_family") or (font_val if font_val and not f_path else None)
+                is_font_uri = isinstance(font_val, str) and ("?" in font_val)
+                f_path = op.get("font_path") or (font_val if font_val and not is_font_uri and (str(font_val).endswith((".ttf", ".otf")) or "/" in str(font_val) or "\\" in str(font_val)) else None)
+                f_fam = op.get("font_family") or (font_val if font_val and not is_font_uri and not f_path else None)
                 pid_add = int(op["parent_id"]) if op.get("parent_id") is not None else None
                 r = add_layer(
                     scene_path, out_path,
@@ -2669,11 +3071,30 @@ def apply_batch_ops(
                     fade_in_ms=int(op.get("fade_in_ms", 0)),
                     fade_out_ms=int(op.get("fade_out_ms", 0)),
                     keep_pitch=bool(op.get("keep_pitch", True)),
+                    group_id=int(op["group_id"]) if op.get("group_id") is not None else None,
                 )
                 nid_add = int(r["id"])
-                for extra_k in ("size", "align", "speed", "inTime", "outTime", "wrapWidth"):
+                if is_font_uri:
+                    set_layer_property(scene_path, out_path, nid_add, "font", str(font_val))
+                for extra_k in (
+                    "size", "align", "speed", "inTime", "outTime", "wrapWidth", "pose",
+                    "pathLayer", "textMetrics", "mixPieces", "noiseId", "blendSource",
+                    "_fontWeight", "_fontItalic", "_fontAxes", "_fontVariation", "_letterSpacing", "_lineSpacing",
+                ):
                     if op.get(extra_k) is not None:
                         set_layer_property(scene_path, out_path, nid_add, extra_k, str(op[extra_k]))
+                for snake_k, xml_k in (
+                    ("path_layer", "pathLayer"), ("text_metrics", "textMetrics"), ("mix_pieces", "mixPieces"),
+                    ("noise_id", "noiseId"), ("blend_source", "blendSource"),
+                    ("font_weight", "_fontWeight"), ("font_italic", "_fontItalic"),
+                    ("font_axes", "_fontAxes"), ("font_variation", "_fontVariation"),
+                    ("letter_spacing", "_letterSpacing"), ("line_spacing", "_lineSpacing"),
+                ):
+                    if op.get(snake_k) is not None and op.get(xml_k) is None:
+                        v_s = "true" if op[snake_k] is True else ("false" if op[snake_k] is False else str(op[snake_k]))
+                        set_layer_property(scene_path, out_path, nid_add, xml_k, v_s)
+                if (op.get("font_variation") is not None or op.get("_fontVariation") is not None) and op.get("font_axes") is None and op.get("_fontAxes") is None:
+                    set_layer_property(scene_path, out_path, nid_add, "_fontAxes", "true")
                 root_mem = tree_mem.getroot()
                 _, added_el, _ = _find_layer(root_mem, nid_add)
                 if added_el is not None:
@@ -2692,13 +3113,109 @@ def apply_batch_ops(
                         cam_applied = _apply_camera_blocks(added_el, op)
                         if cam_applied:
                             r["camera"] = cam_applied
+                    if added_el.tag == "model" and isinstance(op.get("materials"), list):
+                        r["materials"] = _apply_model_materials(added_el, op["materials"])
                     for ef_spec in list(op.get("effects") or []):
                         eid = ef_spec.get("effect") or ef_spec.get("id")
                         if eid:
                             ef_params = {str(k): str(v) for k, v in (ef_spec.get("params") or {}).items()}
-                            add_effect_to_layer(scene_path, out_path, nid_add, str(eid), ef_params)
+                            add_effect_to_layer(
+                                scene_path, out_path, nid_add, str(eid), ef_params,
+                                hidden=ef_spec.get("hidden"),
+                                locally_applied=ef_spec.get("locally_applied", ef_spec.get("locallyApplied")),
+                                apply_to_children=ef_spec.get("apply_to_children", ef_spec.get("applyToChildren")),
+                            )
             elif act in ("add-svg", "add-path"):
                 r = _add_svg_or_path_in_tree(tree_mem, op)
+            elif act == "add-morph":
+                root_mem = tree_mem.getroot()
+                used = _all_ids(root_mem)
+                w_m = int(float(root_mem.attrib.get("width", "1080")))
+                h_m = int(float(root_mem.attrib.get("height", "1080")))
+                total_m = int(float(root_mem.attrib.get("totalTime", "10000")))
+                st_m = int(op.get("start_ms", 0))
+                et_m = int(op["end_ms"]) if op.get("end_ms") is not None else total_m
+                dur_m = max(0.05, float(op.get("dur", (et_m - st_m) / 1000.0)))
+                nid_m = _next_id(used, int(op["id"]) if op.get("id") is not None else None)
+                m_res = build_shape_morph_xml(
+                    str(op.get("shape_a", "circle")),
+                    str(op.get("shape_b", "star")),
+                    dur_sec=dur_m, width=w_m, height=h_m,
+                    radius=float(op.get("radius", 240.0)),
+                    knots=int(op.get("knots", 16)),
+                    keyflow=str(op.get("keyflow", "silk")),
+                    fill_color=_norm_argb(str(op.get("color", op.get("fill_color", "#ffe8c58a")))),
+                    layer_id=nid_m,
+                    pingpong=bool(op.get("pingpong", False)),
+                )
+                m_el = ET.fromstring(m_res["xml"])
+                m_el.attrib["startTime"] = str(st_m)
+                m_el.attrib["endTime"] = str(et_m)
+                if op.get("label"):
+                    m_el.attrib["label"] = str(op["label"])
+                pid_m = int(op["parent_id"]) if op.get("parent_id") is not None else None
+                if pid_m is not None:
+                    m_el.attrib["parent"] = str(pid_m)
+                if op.get("blending"):
+                    m_el.attrib["blending"] = str(op["blending"])
+                if op.get("three_d"):
+                    m_el.attrib["threeD"] = "true"
+                _apply_inline_transform(m_el, op, float(w_m), float(h_m), pid_m)
+                _apply_layer_styles(m_el, op)
+                gid_m = int(op["group_id"]) if op.get("group_id") is not None else None
+                _resolve_target_container(root_mem, gid_m).append(m_el)
+                for ef_spec in list(op.get("effects") or []):
+                    eid = ef_spec.get("effect") or ef_spec.get("id")
+                    if eid:
+                        add_effect_to_layer(scene_path, out_path, nid_m, str(eid), {str(k): str(v) for k, v in (ef_spec.get("params") or {}).items()})
+                r = {"action": "add-morph", "id": nid_m, "shapeA": op.get("shape_a", "circle"), "shapeB": op.get("shape_b", "star"), "knots": int(op.get("knots", 16)), "output": str(out_path)}
+            elif act == "add-bookmarks":
+                raw_ms = list(op.get("times_ms") or op.get("beats_ms") or [])
+                if not raw_ms and op.get("times_sec"):
+                    raw_ms = [int(round(float(s) * 1000.0)) for s in op["times_sec"]]
+                r = add_scene_bookmarks(scene_path, out_path, [int(round(float(x))) for x in raw_ms], clear=bool(op.get("clear", False)))
+            elif act == "speedramp":
+                tid_sr = int(op["id"])
+                root_mem = tree_mem.getroot()
+                _, sr_el, _ = _find_layer(root_mem, tid_sr)
+                if sr_el is None:
+                    raise ValueError(f"Layer id={tid_sr} not found for 'speedramp'.")
+                if sr_el.tag != "embedScene":
+                    raise ValueError(f"Layer id={tid_sr} is <{sr_el.tag}>, expected <embedScene> for 'speedramp'.")
+                raw_keys = op.get("keys")
+                parsed_keys: List[Tuple[float, float]] = []
+                if isinstance(raw_keys, str):
+                    for part in raw_keys.split(","):
+                        if ":" in part:
+                            t_s, s_s = part.split(":", 1)
+                            parsed_keys.append((float(t_s.strip()), float(s_s.strip())))
+                elif isinstance(raw_keys, list):
+                    for item in raw_keys:
+                        if isinstance(item, dict):
+                            parsed_keys.append((float(item["t"]), float(item["speed"])))
+                        else:
+                            parsed_keys.append((float(item[0]), float(item[1])))
+                st_sr = int(float(sr_el.attrib.get("startTime", "0")))
+                et_sr = int(float(sr_el.attrib.get("endTime", root_mem.attrib.get("totalTime", "5000"))))
+                dur_sr = float(op.get("dur", max(0.1, (et_sr - st_sr) / 1000.0)))
+                fps_sr = float(op.get("fps", float(root_mem.attrib.get("fps", "30"))))
+                sr = build_speedramp_xml(
+                    dur_sec=dur_sr, speed_keys=parsed_keys, fps=fps_sr,
+                    samples=int(op.get("samples", 24)),
+                    start_frame=float(op.get("start_frame", 0.0)),
+                )
+                old_fr = sr_el.find("frame")
+                if old_fr is not None:
+                    sr_el.remove(old_fr)
+                sr_el.append(ET.fromstring(sr["xml"]))
+                inner_sc = sr_el.find("scene")
+                if inner_sc is not None and op.get("retime") is not None:
+                    inner_sc.attrib["retime"] = str(op["retime"])
+                if op.get("inTime") is not None:
+                    sr_el.attrib["inTime"] = str(int(op["inTime"]))
+                if op.get("retimeLength") is not None:
+                    sr_el.attrib["retimeLength"] = str(int(op["retimeLength"]))
+                r = {"action": "speedramp", "layerId": tid_sr, "keyframes": len(sr["keyframes"]), "totalSourceFrames": sr["totalSourceFramesConsumed"], "output": str(out_path)}
             elif act == "style":
                 tid_s = int(op["id"])
                 _, sty_el, _ = _find_layer(tree_mem.getroot(), tid_s)
@@ -2710,13 +3227,69 @@ def apply_batch_ops(
                 r = {"action": "style", "layerId": tid_s, "styles": applied_s}
             elif act == "add-fx":
                 params = {str(k): str(v) for k, v in (op.get("params") or {}).items()}
-                r = add_effect_to_layer(scene_path, out_path, int(op["id"]), str(op["effect"]), params)
+                r = add_effect_to_layer(
+                    scene_path, out_path, int(op["id"]), str(op["effect"]), params,
+                    hidden=op.get("hidden"),
+                    locally_applied=op.get("locally_applied", op.get("locallyApplied")),
+                    apply_to_children=op.get("apply_to_children", op.get("applyToChildren")),
+                )
+            elif act == "remove-fx":
+                r = remove_effect_from_layer(
+                    scene_path, out_path, int(op["id"]), str(op["effect"]),
+                    effect_index=int(op.get("effect_index", 0)),
+                    remove_all=bool(op.get("all", False)),
+                )
+            elif act in ("fx-flags", "toggle-fx"):
+                r = update_effect_flags(
+                    scene_path, out_path, int(op["id"]), str(op["effect"]),
+                    effect_index=int(op.get("effect_index", 0)),
+                    hidden=op.get("hidden"),
+                    locally_applied=op.get("locally_applied", op.get("locallyApplied")),
+                    apply_to_children=op.get("apply_to_children", op.get("applyToChildren")),
+                )
+            elif act == "link":
+                r = link_layer_property(
+                    scene_path, out_path, int(op["id"]), str(op["prop"]),
+                    source_id=int(op.get("source_id", op.get("from_id"))),
+                    source_prop=str(op.get("source_prop", op.get("from_prop", op["prop"]))),
+                    source_kind=str(op.get("source_kind", "transform")),
+                    source_effect=op.get("source_effect"),
+                    component=int(op.get("component", 0)),
+                    source_component=int(op.get("source_component", 0)),
+                    multiply=float(op.get("multiply", 1.0)),
+                    add=float(op.get("add", 0.0)),
+                    delay=float(op.get("delay", 0.0)),
+                    fallback=float(op.get("fallback", 0.0)),
+                    effect_id=op.get("effect"),
+                    effect_index=int(op.get("effect_index", 0)),
+                    prop_type=op.get("prop_type"),
+                )
+            elif act == "unlink":
+                r = unlink_layer_property(
+                    scene_path, out_path, int(op["id"]), str(op["prop"]),
+                    component=int(op["component"]) if op.get("component") is not None else None,
+                    effect_id=op.get("effect"),
+                    effect_index=int(op.get("effect_index", 0)),
+                )
             elif act == "add-audio-fx":
                 params = {str(k): str(v) for k, v in (op.get("params") or {}).items()}
                 r = add_audio_effect_to_layer(scene_path, out_path, int(op["id"]), str(op["effect"]), params)
+            elif act == "remove-audio-fx":
+                r = remove_audio_effect_from_layer(
+                    scene_path, out_path, int(op["id"]), str(op["effect"]),
+                    fx_index=int(op.get("fx_index", op.get("effect_index", 0))),
+                    remove_all=bool(op.get("all", False)),
+                )
+            elif act == "set-material":
+                tid_m = int(op["id"])
+                _, mod_el, _ = _find_layer(tree_mem.getroot(), tid_m)
+                if mod_el is None:
+                    raise ValueError(f"Layer id={tid_m} not found for 'set-material'.")
+                mats = op.get("materials") if isinstance(op.get("materials"), list) else [op]
+                r = {"action": "set-material", "layerId": tid_m, "indices": _apply_model_materials(mod_el, mats), "output": str(out_path)}
             elif act == "set":
                 prop_n = str(op.get("prop", ""))
-                style_keys = {"corner_radius", "fill_type", "fill_color", "gradient", "stroke_color", "stroke_width", "border_color", "border_width", "shadow"}
+                style_keys = {"corner_radius", "fill_type", "fill_color", "gradient", "stroke_color", "stroke_width", "border_color", "border_width", "borders", "shadow"}
                 cam_block_keys = {"fog", "focus_blur", "camera_type", "projection"}
                 if prop_n in style_keys or any(k in op for k in style_keys) or prop_n in cam_block_keys or any(k in op for k in cam_block_keys):
                     tid_s = int(op["id"])
@@ -2734,12 +3307,14 @@ def apply_batch_ops(
                     r = set_layer_property(
                         scene_path, out_path, int(op["id"]), prop_n, str(op["value"]),
                         effect_id=op.get("effect"), prop_type=op.get("prop_type"),
+                        effect_index=int(op.get("effect_index", 0)),
                     )
             elif act == "set-kf":
                 r = set_layer_keyframe(
                     scene_path, out_path, int(op["id"]), str(op["prop"]), float(op["t"]), str(op["value"]),
                     easing=op.get("easing") or op.get("e"), effect_id=op.get("effect"),
                     prop_type=op.get("prop_type"), clear=bool(op.get("clear", False)),
+                    effect_index=int(op.get("effect_index", 0)),
                 )
             elif act == "set-kfs":
                 keys = list(op.get("keys") or [])
@@ -2754,6 +3329,7 @@ def apply_batch_ops(
                         float(k["t"]), str(k["v"]), easing=k.get("easing") or k.get("e"),
                         effect_id=op.get("effect"), prop_type=op.get("prop_type"),
                         clear=bool(op.get("clear", False)) and k_i == 0,
+                        effect_index=int(op.get("effect_index", 0)),
                     )
                 r = {"action": "set-kfs", "layerId": int(op["id"]), "prop": op["prop"], "count": len(keys), "output": str(out_path)}
             elif act == "dual-phase":
@@ -2776,6 +3352,7 @@ def apply_batch_ops(
                         scene_path, out_path, int(op["id"]), str(op["prop"]),
                         kt, kv, easing=ke, effect_id=op.get("effect"),
                         prop_type=op.get("prop_type"), clear=(k_i == 0),
+                        effect_index=int(op.get("effect_index", 0)),
                     )
                 r = {"action": "dual-phase", "layerId": int(op["id"]), "prop": op["prop"], "preset": dp["preset"], "output": str(out_path)}
             elif act == "add-captions":

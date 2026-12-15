@@ -1133,7 +1133,7 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "amx_batch_layer_ops",
-        "description": "Execute many declarative scene/layer/group/svg/caption/rig/keyflow XML operations in memory with 1 atomic write (supports 'set-scene' for root <scene> attrs, all 23 layer ops + 'add-svg'/'add-path' + 'style' + 'group'/'ungroup' + 'set-kfs' + 'dual-phase' + 'add-captions' + 'add-rig'; inline transforms x/y/z/scale/rotation/opacity/pivot/tilt/skew on add & add-path; camera <fog> & manual <focus-blur> in add-rig/add/set/set-kf; full styling: stroke_color/width, border_color/width, corner_radius, gradient, shadow; plus 'save_as' variables including dotted rig sub-IDs like '$rig.cam', '$rig.root', '$rig.last', '$vel.beat0' and '$prev').",
+        "description": "Execute many declarative scene/layer/group/svg/morph/caption/rig/link/speedramp/keyflow XML operations in memory with 1 atomic write (supports 'set-scene', 'add-bookmarks', all 23 layer ops + 'add-svg'/'add-path' with multi-'contours' & 'fill_rule' + 'add-morph' + 'speedramp' + 'link'/'unlink' (<valueLink>) + 'remove-fx'/'fx-flags'/'remove-audio-fx' + 'effect_index' for duplicate effects + 'set-material' for 3D <model> slots + 'group_id' nested group insertion + 'style' + 'group'/'ungroup' + 'set-kfs' + 'dual-phase' + 'add-captions' + 'add-rig'; inline transforms x/y/z/scale/rotation/opacity/pivot/tilt/skew; text typography attrs _fontWeight/_fontItalic/_fontVariation/_letterSpacing/_lineSpacing; camera <fog> & manual <focus-blur>; keyframeable path-stroke/border/shadow & multi-border; 'save_as' + dotted rig sub-IDs '$rig.cam'/'$rig.root'/'$rig.last'/'$vel.beat0' + '$prev').",
         "inputSchema": {
             "type": "object",
             "properties": {
