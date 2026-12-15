@@ -270,7 +270,10 @@ def validate_xml(
     scene_dir = xml_path.parent
     missing_media: List[str] = []
     unknown_effects: List[str] = []
+    invalid_fx_params: List[str] = []
     layer_count = 0
+
+    from .effects_db import get_effect_schema
 
     for el in root.iter():
         if el.tag not in LAYER_TAGS:
@@ -287,17 +290,30 @@ def validate_xml(
             if not any(c.exists() for c in candidates):
                 missing_media.append(img)
 
-        if known_effects:
-            for e in el.findall("effect"):
-                raw_id = e.attrib.get("id", "")
-                norm = raw_id.replace("com.alightcreative.effects.", "").replace("com.alightcreative.", "").replace("absent.", "").lower()
-                if norm and norm not in known_effects:
-                    unknown_effects.append(raw_id)
+        for e in el.findall("effect"):
+            raw_id = e.attrib.get("id", "")
+            norm = raw_id.replace("com.alightcreative.effects.", "").replace("com.alightcreative.", "").replace("absent.", "").lower()
+            if known_effects and raw_id and raw_id.lower() not in known_effects and norm not in known_effects:
+                unknown_effects.append(raw_id)
+            if raw_id.lower().startswith("absent."):
+                schema = get_effect_schema(raw_id)
+                if schema and schema.get("params"):
+                    valid_p = {str(p["id"]) for p in schema["params"]}
+                    for prop_el in e.findall("property"):
+                        pname = prop_el.attrib.get("name", "")
+                        if pname and pname not in valid_p:
+                            lid = el.attrib.get("id", "?")
+                            invalid_fx_params.append(
+                                f"layer #{lid} {raw_id}: unknown param '{pname}' (valid: {', '.join(sorted(valid_p)[:8])})"
+                            )
 
     if layer_count == 0:
         errors.append("Scene contains 0 layers.")
     if missing_media:
         errors.append(f"Missing media files ({len(set(missing_media))}): {', '.join(sorted(set(missing_media))[:6])}")
+    if invalid_fx_params:
+        for msg in invalid_fx_params[:12]:
+            errors.append(f"Invalid effect parameter: {msg}")
     if unknown_effects:
         warnings.append(f"Unrecognized effect ID(s): {', '.join(sorted(set(unknown_effects))[:6])}")
 

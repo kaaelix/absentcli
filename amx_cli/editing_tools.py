@@ -645,6 +645,7 @@ def generate_scene_xml(
     camera3d: bool = False,
     null_rig: bool = True,
     beats_ms: Optional[List[float]] = None,
+    empty: bool = False,
 ) -> Path:
     total_ms = int(round(dur_sec * 1000))
     depth_attr = ' depthOrder="true"' if camera3d else ""
@@ -657,24 +658,27 @@ def generate_scene_xml(
         if 0 <= b <= total_ms:
             lines.append(f'  <bookmark t="{int(round(b))}"/>')
 
-    if null_rig:
-        lines.append(f'  <nullobj id="10" label="Master Rig" startTime="0" endTime="{total_ms}">')
-        lines.append(f'    <transform><location value="{width/2:.1f},{height/2:.1f},0.0"/></transform>')
-        lines.append("  </nullobj>")
+    if not empty:
+        if null_rig:
+            lines.append(f'  <nullobj id="10" label="Master Rig" startTime="0" endTime="{total_ms}">')
+            lines.append(f'    <transform><location value="{width/2:.1f},{height/2:.1f},0.0"/></transform>')
+            lines.append("  </nullobj>")
 
-    if camera3d:
+        if camera3d:
+            parent_attr = ' parent="10"' if null_rig else ""
+            cam_loc = "0.0,0.0,-1250.0" if null_rig else f"{width/2:.1f},{height/2:.1f},-1250.0"
+            lines.append(f'  <camera id="20"{parent_attr} label="Camera 3D" startTime="0" endTime="{total_ms}" type="perspective">')
+            lines.append('    <fov value="45.0"/>')
+            lines.append(f'    <transform><location value="{cam_loc}"/></transform>')
+            lines.append("  </camera>")
+
         parent_attr = ' parent="10"' if null_rig else ""
-        lines.append(f'  <camera id="20"{parent_attr} label="Camera 3D" startTime="0" endTime="{total_ms}" type="perspective">')
-        lines.append('    <fov value="45.0"/>')
-        lines.append('    <transform><location value="0.0,0.0,-1250.0"/></transform>')
-        lines.append("  </camera>")
-
-    parent_attr = ' parent="10"' if null_rig else ""
-    lines.append(f'  <shape id="100"{parent_attr} label="Main Layer" startTime="0" endTime="{total_ms}" fillType="color" s=".rect">')
-    lines.append(f'    <transform><location value="{width/2:.1f},{height/2:.1f},0.0"/></transform>')
-    lines.append('    <fillColor value="#ff221d1a"/>')
-    lines.append(f'    <property name="size" type="vec2" value="{width/2:.1f},{height/2:.1f}"/>')
-    lines.append("  </shape>")
+        main_loc = "0.0,0.0,0.0" if null_rig else f"{width/2:.1f},{height/2:.1f},0.0"
+        lines.append(f'  <shape id="100"{parent_attr} label="Main Layer" startTime="0" endTime="{total_ms}" fillType="color" s=".rect">')
+        lines.append(f'    <transform><location value="{main_loc}"/></transform>')
+        lines.append('    <fillColor value="#ff221d1a"/>')
+        lines.append(f'    <property name="size" type="vec2" value="{width/2:.1f},{height/2:.1f}"/>')
+        lines.append("  </shape>")
     lines.append("</scene>")
 
     out_path.parent.mkdir(parents=True, exist_ok=True)

@@ -1357,6 +1357,20 @@ def add_layer(
     return out_res
 
 
+def _validate_effect_params(schema: Dict[str, Any], overrides: Dict[str, Any]) -> None:
+    """Strictly reject unknown parameter names for built-in effects so typos never pass silently."""
+    valid_ids = [str(p["id"]) for p in schema.get("params") or []]
+    if not valid_ids or not overrides:
+        return
+    valid_set = set(valid_ids)
+    bad = [str(k) for k in overrides.keys() if str(k) not in valid_set]
+    if bad:
+        raise ValueError(
+            f"Unknown parameter(s) {bad} for effect '{schema['absentId']}'. "
+            f"Valid params: {valid_ids}. Inspect with `amx effects --info {schema['absentId']}`."
+        )
+
+
 def add_effect_to_layer(
     scene_path: Path,
     out_path: Path,
@@ -1367,12 +1381,15 @@ def add_effect_to_layer(
     locally_applied: Optional[bool] = None,
     apply_to_children: Optional[bool] = None,
 ) -> Dict[str, Any]:
-    """Attach any of the 251 AbsentMotion effects (or AM alias) with valid default + overridden params to a layer."""
+    """Attach any of the 251 AbsentMotion effects (or AM alias) with valid default + strictly validated overridden params to a layer."""
     from .effects_db import get_effect_schema
 
     schema = get_effect_schema(effect_query)
     if not schema:
         raise ValueError(f"Effect not found: '{effect_query}'. Search with `amx effects --search <keyword>`.")
+
+    overrides = params or {}
+    _validate_effect_params(schema, overrides)
 
     tree = _load_tree(scene_path)
     root = tree.getroot()
@@ -1380,7 +1397,6 @@ def add_effect_to_layer(
     if layer is None:
         raise ValueError(f"Layer id={layer_id} not found in {scene_path}")
 
-    overrides = params or {}
     ef_attrs: Dict[str, str] = {"id": schema["absentId"]}
     if hidden is True:
         ef_attrs["hidden"] = "true"
@@ -1793,7 +1809,14 @@ def _resolve_or_create_prop_el(
         for el in ef.findall("property"):
             if el.attrib.get("name") == p:
                 return el, f"effect:{ef.attrib.get('id')}[{effect_index}].{p}"
-        ptype = prop_type or _guess_prop_type(value_hint, p)
+        from .effects_db import get_effect_schema
+        ef_schema = get_effect_schema(ef.attrib.get("id", ""))
+        if ef_schema and ef_schema.get("params"):
+            _validate_effect_params(ef_schema, {p: value_hint})
+            schema_type = next((sp.get("type") for sp in ef_schema["params"] if sp["id"] == p), None)
+            ptype = prop_type or schema_type or _guess_prop_type(value_hint, p)
+        else:
+            ptype = prop_type or _guess_prop_type(value_hint, p)
         el = ET.SubElement(ef, "property", {"name": p, "type": ptype})
         return el, f"effect:{ef.attrib.get('id')}[{effect_index}].{p}"
 
@@ -2328,6 +2351,7 @@ def _add_captions_bulk(scene_path: Path, out_path: Path, op: Dict[str, Any]) -> 
                 if not schema:
                     raise ValueError(f"Unknown effect '{eid}' in add-captions item #{idx + 1}. Use `amx effects --search`.")
                 overrides = ef_spec.get("params") or {}
+                _validate_effect_params(schema, overrides)
                 ef_el = ET.SubElement(t_el, "effect", {"id": schema["absentId"]})
                 applied_p = set()
                 for sp in schema["params"]:
@@ -2959,6 +2983,7 @@ def _add_svg_or_path_in_tree(tree: ET.ElementTree, op: Dict[str, Any]) -> Dict[s
         if not schema:
             raise ValueError(f"Unknown effect '{eid}' in add-svg. Search with `amx effects --search`.")
         overrides = ef_spec.get("params") or {}
+        _validate_effect_params(schema, overrides)
         ef_el = ET.SubElement(el, "effect", {"id": schema["absentId"]})
         applied_p = set()
         for sp in schema["params"]:
@@ -2974,6 +2999,12 @@ def _add_svg_or_path_in_tree(tree: ET.ElementTree, op: Dict[str, Any]) -> Dict[s
 
 
 BATCH_ACTION_SCHEMAS: Dict[str, Dict[str, Any]] = {
+    "clear": {
+        "desc": "Remove all layers from the scene (optionally keeping bookmarks, media, or audio).",
+        "required": [],
+        "optional": ["keep_bookmarks", "keep_media", "keep_audio"],
+        "example": {"action": "clear", "keep_bookmarks": True},
+    },
     "set-scene": {
         "desc": "Update root <scene> attributes (auto-initializes scene if file does not exist).",
         "required": [],
@@ -3317,7 +3348,23 @@ def apply_batch_ops(
             act = str(op.get("action", "")).strip().lower()
             r: Dict[str, Any]
 
-            if act == "set-scene":
+            if act == "clear":
+                root_c = tree_mem.getroot()
+                keep_bm = bool(op.get("keep_bookmarks", True))
+                keep_med = bool(op.get("keep_media", True))
+                keep_aud = bool(op.get("keep_audio", False))
+                removed_n = 0
+                for child in list(root_c):
+                    if child.tag == "bookmark" and keep_bm:
+                        continue
+                    if child.tag == "media" and keep_med:
+                        continue
+                    if child.tag == "audio" and keep_aud:
+                        continue
+                    root_c.remove(child)
+                    removed_n += 1
+                r = {"action": "clear", "removed": removed_n, "output": str(out_path)}
+            elif act == "set-scene":
                 r = set_scene_attributes(
                     scene_path,
                     out_path,

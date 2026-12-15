@@ -987,6 +987,7 @@ def cmd_scene_init(args: argparse.Namespace) -> int:
         camera3d=args.camera3d,
         null_rig=not args.no_null_rig,
         beats_ms=beats_ms,
+        empty=bool(getattr(args, "empty", False)),
     )
     print(f"Generated scene XML ({args.width}x{args.height} @{args.fps}fps, {args.dur:g}s) -> {out}")
     return 0
@@ -2542,6 +2543,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--bg", default="#ff141210")
     p.add_argument("--camera3d", action="store_true")
     p.add_argument("--no-null-rig", action="store_true")
+    p.add_argument("--empty", action="store_true", help="Emit an empty <scene> with zero default layers")
     p.add_argument("--beats-json", default=None, help="Optional JSON from `amx beats --out` to embed <bookmark> markers")
     p.set_defaults(func=cmd_scene_init)
 

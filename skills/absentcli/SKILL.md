@@ -132,7 +132,7 @@ amx layer add-audio-fx ./my_project/scene.xml -o ./my_project/scene.xml --id 900
 
 # Bulk declarative build from scratch (50-200+ layers, validated, 1 atomic write, zero raw XML)
 amx batch ./my_project/scene.xml ops.json --init --validate --media-dir ./my_project/assets
-# Test ops safely without writing disk, or inspect exact JSON keys for any of the 40 batch actions
+# Test ops safely without writing disk, or inspect exact JSON keys for any of the 41 batch actions
 amx batch ./my_project/scene.xml ops.json --dry-run --validate
 amx batch --list-actions
 amx batch --schema add-rig

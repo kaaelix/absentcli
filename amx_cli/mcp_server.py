@@ -444,6 +444,7 @@ TOOLS: List[Dict[str, Any]] = [
                 "bg": {"type": "string", "default": "#ff141210"},
                 "camera3d": {"type": "boolean", "default": False},
                 "null_rig": {"type": "boolean", "default": True},
+                "empty": {"type": "boolean", "default": False, "description": "Emit an empty <scene> with zero default layers"},
                 "beats_ms": {"type": "array", "items": {"type": "number"}},
             },
             "required": ["out"],
@@ -1434,6 +1435,7 @@ def _call_tool(name: str, args: Dict[str, Any]) -> Any:
             camera3d=bool(args.get("camera3d", False)),
             null_rig=bool(args.get("null_rig", True)),
             beats_ms=[float(b) for b in args["beats_ms"]] if args.get("beats_ms") else None,
+            empty=bool(args.get("empty", False)),
         )
         return {"ok": True, "out": str(out)}
     if name == "amx_prep_video":
