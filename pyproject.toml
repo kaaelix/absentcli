@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "amx-cli"
+version = "0.1.0"
+description = "Headless CLI and MCP server for AbsentMotion XML rendering"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.9"
+dependencies = [
+    "Pillow>=9.0.0",
+]
+
+[project.optional-dependencies]
+cutout = ["rembg[cpu]", "onnxruntime"]
+transcribe = ["faster-whisper"]
+face = ["opencv-python-headless", "numpy"]
+inpaint = ["opencv-python-headless", "numpy"]
+ai = ["rembg[cpu]", "onnxruntime", "faster-whisper", "opencv-python-headless", "numpy"]
+
+[project.scripts]
+amx = "amx_cli.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["amx_cli*"]

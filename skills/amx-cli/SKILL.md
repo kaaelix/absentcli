@@ -1,0 +1,151 @@
+---
+name: amx-cli
+description: >-
+  Complete operational manual for amx-cli, the headless AbsentMotion (C++20 + Skia)
+  motion graphics CLI and 60-tool MCP server. Use whenever creating, editing,
+  migrating, decompiling, validating, packaging (.amproj), or rendering
+  AbsentMotion/Alight Motion XML scenes, writing Keyflow curves, building
+  camera/null rigs, or applying AbsentMotion effects.
+---
+
+# `amx-cli` Technical Manual
+
+`amx-cli` wraps AbsentMotion's C++20 + Skia rendering engine (`amx_render`) with 58 CLI commands and 60 MCP tools. Every render runs natively headless without a browser.
+
+Read the specialized reference files before writing complex XML or choosing parameters:
+
+- [Verified Effects Catalog (all 251 `absent.*` effects)](./references/effects-catalog.md)
+- [Keyflow, Easing, Rigs, and Motion](./references/keyflow-and-motion.md)
+- [Motion Transitions Playbook](./references/motion-transitions.md)
+- [Text Effects, Kinetic Typography, and Styling](./references/text-effects-and-typography.md)
+- [Groups, Masks, Clipping Masks, Precomps, and Retiming](./references/groups-masks-and-precomps.md)
+- [Color Correction (CC), Adjustment Layers, and Creative Direction](./references/cc-and-creative-craft.md)
+- [Pro Editor Patterns and Study Recipes](./references/pro-edit-patterns.md)
+- [3D Scenes, Cameras, Lights, Models, and 3D Effects](./references/3d-camera-and-models.md)
+- [XML Schema, Layers, Styles, Shapes, and Audio](./references/xml-schema-and-layers.md)
+- [Complete CLI (58 Commands) and MCP (60 Tools) Reference](./references/cli-and-mcp-reference.md)
+- [Study Example XML 1: Velocity Edit + 3-Layer CC + Exclude Shutter](./examples/velocity_edit_study.xml)
+- [Study Example XML 2: Chained 3D Camera + Multi-Null Z-Dolly + Kinetic Typography](./examples/camera3d_kinetic_study.xml)
+
+## 1. Hard Effect Allowlist Rule (Mandatory)
+
+You must follow these constraints on every scene:
+
+1. **Use only the 251 verified `absent.*` effects** documented in [effects-catalog.md](./references/effects-catalog.md) and the **13 verified `<audioEffects>` types** (`eq`, `lowpass`, `highpass`, `reverb`, `echo`, `compressor`, `gate`, `highpitch`, `lowpitch`, `voice`, `vibrato`, `ringmod`, `bassboost`) in [xml-schema-and-layers.md](./references/xml-schema-and-layers.md).
+2. **Never invent effect IDs.** Do not guess names like `absent.drop_shadow`, `absent.gaussian_blur`, or `absent.chromatic_aberration`. The real IDs are `absent.dropshadow`, `absent.gaussianblur`, and `absent.chromaticzoomblur`.
+3. **Never guess parameter IDs or types.** Check [effects-catalog.md](./references/effects-catalog.md) or run `amx effects --search <kw>` / `amx_effect_info`. Common traps:
+   - `absent.exposure` uses `stops` (float), never `exposure`.
+   - `absent.radialblur` uses `zoom` (float), `center` (point), `adaptive` (switch), `style` (choice).
+   - `absent.directionalblur` uses `blurLength` (float), `angle` (angle), `spread` (choice).
+   - `absent.vignette` uses `extent`, `rounding`, `feather`, `strength`, `tint`, `color`, `punch`, `style`.
+   - `absent.lensblur` uses `center`, `sweep`, `radius`, `feather`, `blur` (`0`=spin, `1`=zoom blur outward toward edges), `style`.
+4. **Do not paste raw `com.alightcreative.*` IDs into new XML.** If importing legacy Alight Motion XML, run `amx migrate <in.xml> -o <out.xml>` first so all 330 official mappings convert to `absent.*`.
+5. **External `.abmfx` effect packs** require bundling via `amx pack-load <pack.abmfx> -o extra.txt` and passing `--extra-effects extra.txt` at render time. Without `--extra-effects`, only the 251 built-in effects exist.
+6. **Always run `amx validate <scene.xml> --media-dir <assets_dir>`** after editing XML and before rendering.
+
+## 2. Verified Engine Mechanics and Pitfalls
+
+- **Millisecond timeline, normalized keyframes:** `<scene totalTime>`, layer `startTime`/`endTime`/`inTime`/`outTime`, and `<bookmark t>` use milliseconds. Every `<kf t="...">` uses normalized `0.0..1.0` time inside its own layer duration: `t = (ms - startTime) / (endTime - startTime)`.
+- **Shape `size` is half-extents:** on `.rect` and `.roundrect`, `<property name="size" type="vec2" value="hw,hh"/>` is half-width and half-height. Full frame on `1080x1080` is `size="540.0,540.0"` at `location="540.0,540.0,0.0"`.
+- **Parent `<nullobj>` child coordinates are RELATIVE:** if a parent `<nullobj>` sits at canvas center `(540,540,0)`, a centered child layer must use `location="0.0,0.0,0.0"`, never `(540,540,0)` again (which double-offsets it off-screen to `(1080,1080)`).
+- **3D Z-axis & camera orientation:** default `<camera>` sits at `(width/2, height/2, -1250)` looking toward `+Z`. `z=0` is 1:1 scale, `z<0` is closer foreground, `z>0` is farther background (scale background planes `>1.0` to avoid edge gaps). Always set `depthOrder="true"` on `<scene>` and `threeD="true"` on 2D layers using Z or `<tilt>`.
+- **`<text>` requires `fillType="color"`:** omitting `fillType="color"` causes Skia's `styles.cpp` to skip text fill. Set `fillType="color"` explicitly on every `<text>` element.
+- **Text `size` is AM points (`px = size * 3`):** `size="12.0"` renders at 36px; `size="24.0"` renders at 72px. Add `textMetrics="pixel"` to use raw pixels instead.
+- **3D depth sorting:** set `depthOrder="true"` on `<scene>` and `threeD="true"` on 2D layers whenever using `<camera>`, `<light>`, `<model>`, or 3D tilt/Z-position (details in [3d-camera-and-models.md](./references/3d-camera-and-models.md)).
+- **Outlined text requires two layers:** `<path-stroke>` paints on top of `<text>` fill. Stack an outline `<text>` layer underneath an identical fill-only `<text>` layer for crisp readable borders.
+- **Video layers (`fillVideo`):** pre-decode clips into `<media_dir>/<stem>_frames/` via `amx prep-video <mp4> --media-dir <dir>` when doing frame-exact video compositing or speedramps.
+- **Color format:** 8-digit ARGB hex `#AARRGGBB` (`#ffffffff` = opaque white, `#ff000000` = opaque black).
+- **Draw order:** XML document order renders bottom-to-top; later elements draw on top of earlier ones.
+
+## 3. Keyflow Discipline
+
+Full specification lives in [keyflow-and-motion.md](./references/keyflow-and-motion.md). Follow three rules for smooth cuts:
+
+1. **Mirror curves across every cut.** If Clip A exits with `cubicBezier x1 y1 x2 y2`, Clip B enters with `cubicBezier (1-x2) (1-y2) (1-x1) (1-y1)`. Use any of the 48 built-in 2D/3D/Easings.net presets (`amx keyflow --group velocity|3d|easings`) or invent custom curves (including overshoot `y < 0` / `y > 1`) with `amx keyflow --mirror x1 y1 x2 y2`.
+2. **Place `e="..."` on the destination keyframe (`kf[i+1]`).** AbsentMotion's `scene.cpp` evaluates `Ease(b.easing, ...)` for the segment from `kf[i]` to `kf[i+1]`. An `e="..."` attribute on `kf[0]` is ignored during `[t0, t1]`.
+3. **Decouple motion with `<nullobj>` rigs.** Put global sway on a root Null, beat transitions on child Nulls, and framing on media layers (`amx rig --type velocity|camera3d`).
+
+## 4. Clean CC, Effect Restraint, and Creative Freedom
+
+Full CC patterns and original direction workflow live in [cc-and-creative-craft.md](./references/cc-and-creative-craft.md).
+
+- **Use `absent.backdrop` (Copy Background) for CC (Color Correction):** put global sharpness, contrast, color wheels, and soft bloom on top-level Adjustment Layers (`absent.backdrop` first in the effect list) instead of pasting heavy tint filters onto every individual clip.
+- **Keep transition hits brief:** limit `absent.radialblur`, `absent.directionalblur`, `absent.rgbsplit`, and `absent.exposure` flashes to the 3-8 frame cut window, returning cleanly to `0.0` during holds.
+- **Match edge optics accurately:** for sharp-center, blurred/chromatic-edge looks, use `absent.lensblur` and subtle `absent.chromaticzoomblur` instead of full-frame `absent.tint`, `absent.halftone`, or `absent.vhs`.
+- **Avoid idle heavy SkSL:** do not attach `absent.chromaticzoomblur` to long static holds at `amount="0.0"`, because CPU SkSL still evaluates the shader per frame.
+- **Exercise creative direction on open briefs:** when the user provides a mood, track, or photos without a strict reference, run `amx beats` (to read `dropsMs` and `intro`/`build`/`drop`/`outro` energy sections) and `amx palette <photo>` (to derive source-matched `#AARRGGBB` CC/text colors with verified WCAG contrast instead of guessing generic colors), search free Google Fonts (`amx fonts --online`), free SVGs (`amx svg-search`), editor-grade CC0 textures/HDRIs/wallpapers (`amx asset-search`), and free transition SFX (`amx sfx-search`), then inspect and refine using `amx still` / `amx sheet`.
+
+## 5. Standard Workflows
+
+### Create a Project From a Folder of Media
+```bash
+amx create ./my_project --res square --fps 30 --dur 15 --media-dir ./raw_photos --audio ./track.wav
+amx validate ./my_project/scene.xml --media-dir ./my_project/assets
+```
+
+### Edit Layers Without Hand-Writing Raw XML
+Use `amx layer` (23 actions) or batch multiple steps in one MCP call with `amx_batch_layer_ops` (referencing the previous created layer with `"$prev"`):
+
+```bash
+amx layer list ./my_project/scene.xml
+amx layer add ./my_project/scene.xml -o ./my_project/scene.xml --kind text --text "HELLO" --font-size 24 --start-ms 0 --end-ms 3000
+amx layer add-fx ./my_project/scene.xml -o ./my_project/scene.xml --id 101 --effect absent.radialblur --params center=0.5,0.5,zoom=0.25,adaptive=true,style=1
+amx layer set-kf ./my_project/scene.xml -o ./my_project/scene.xml --id 101 --prop scale --t 0.0 --value 1.15,1.15 --easing "cubicBezier 0.0 0.58 0.31 1.0"
+amx layer add-audio-fx ./my_project/scene.xml -o ./my_project/scene.xml --id 900 --effect bassboost --params amount=6,freq=110
+```
+
+### Closed-Loop Full-Timeline Audit and Visual QA Before Final Render
+Never inspect only 1 random frame. Run `amx audit` first so every layer's X/Y/Z coordinates, parent chains, safe zones, text overlaps, WCAG contrast, Keyflow easing, and pixel defects are scanned across the entire timeline `[0..totalTime]`, then fix flagged items and re-audit until clean:
+
+```bash
+# Full-timeline X/Y/Z coordinate + style + pixel audit with Safe-Zone guides sheet
+# (MCP: amx_audit_scene with visual=true, out="qa_audit.png", return_image=true)
+amx audit scene.xml --media-dir ./assets --visual -o qa_audit.png --guides tiktok --workers 2
+
+# Single frame check with optional guides (MCP: amx_render_still with return_image=true)
+amx still scene.xml --time 4.80 -o check.png --guides thirds --media-dir ./assets
+
+# 6 FPS transition strip (MCP: amx_render_sheet with return_image=true)
+amx sheet scene.xml --from 4.5 --to 5.5 --fps 6 --cols 6 --guides thirds -o strip.png --media-dir ./assets --workers 2
+
+# Side-by-side REF vs OUT check (MCP: amx_compare_ref with return_image=true)
+amx compare ref.mp4 scene.xml --times "0.2,4.8,10.0,15.5" -o compare.png --media-dir ./assets --workers 2
+```
+
+### Fast Cached & Partial Rendering
+```bash
+# Render with parallel workers and automatic XML <audio> mixing
+amx render scene.xml -o out.mp4 --media-dir ./assets --workers 2 --crf 18 --preset fast
+
+# On 2-vCPU machines with heavy shaders, warm the cache in two halves, then assemble at ~100% cache hit
+amx render scene.xml -o /tmp/p1.mp4 --media-dir ./assets --from 0 --to 10 --workers 2
+amx render scene.xml -o out.mp4 --media-dir ./assets --workers 2
+
+# Inspect or clear render cache
+amx cache status
+amx cache clear
+```
+
+### Portable `.amproj` Packaging and Import (Android / PC App Compatibility)
+Always deliver projects meant for the AbsentMotion Android/PC app as `.amproj` via `amx pack-project` (never a bare `.xml` referencing local files, which the app blocks as `blocked-<filename>`). Always prefer `.ttf` fonts; if only `.otf` or `.woff` is available, convert it with `amx font-convert <in.otf> -o <out.ttf>`. `amx pack-project` writes the official `absentmotion-package` format (`project.xml` + `media/` + `fonts/` + `manifest.json`), auto-converts bundled `.otf` fonts to `.ttf`, rewrites `<text>` fonts to `font="imported?name=..."`, and strips Skia-only `_fontPath`/`_fontFamily` and 1.0x `keepPitch` attributes so the app reports zero unknown-attribute warnings.
+
+```bash
+# Bundle project.xml + media/ + fonts/ + manifest.json for AbsentMotion Android/PC
+amx pack-project scene.xml -o project.amproj --media-dir ./assets
+
+# Export directly for Alight Motion Official (com.alightcreative.* + manifest.txt + SHA-1 media + TTF fonts)
+amx export-am scene.xml -o scene_am_official.xml --amproj project_am_official.amproj --media-dir ./assets --drop-unsupported
+
+# Unpack any .amproj/.absproj into <dir>/scene.xml + <dir>/assets/ (auto-links bundled fonts)
+amx unpack-project project.amproj -o ./unpacked_project
+```
+
+## 6. Verification Checklist
+
+Before delivering any edited scene or final video:
+
+1. `amx validate <scene.xml> --media-dir <assets_dir>` exits `0` with zero missing assets and zero unknown effects.
+2. `amx audit <scene.xml> --media-dir <assets_dir> --visual -o qa_audit.png` reports zero errors (no off-screen parent offsets, no `kf[0]` easing bugs, no text overlap, no low WCAG contrast, no blank/blown-out/leaked frames).
+3. Every `<effect id="...">` in the XML matches an exact ID in [effects-catalog.md](./references/effects-catalog.md).
+4. Keyframes on every transition use normalized `t` in `[0.0, 1.0]` with mirrored Keyflow curves across cuts.
+5. `amx probe <out.mp4>` confirms exact target resolution, FPS, duration, video codec, and synced audio stream.

@@ -1,0 +1,485 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Study Example: 60fps AbsentMotion Velocity Edit Architecture
+  Demonstrates:
+    - Alternating velocity zoom chain (absent.tiles mirror + absent.motionblur + rhythmic absent.exposure)
+    - Destination-keyframe easing (e="cubicBezier ..." on kf[i+1], matching scene.cpp:196)
+    - Drop-entry decaying vertical bounce (absent.oscillate)
+    - Short adjustment-layer beat impact hits (absent.backdrop + circularripple, turbulentdisplace, bulge, stretchaxis + invert)
+    - Opposing dual half-screen wipe accents (absent.wipe)
+    - Rotating exclude-mask shutter group (<embedScene> + blending="exclude")
+    - Strobe outro overlay (absent.blink + absent.flicker)
+    - Three-layer pro Color Correction stack (normal base sharpen/color + darken shadow/channel remap + screen horizontal bloom/vignette)
+-->
+<scene title="Velocity Edit Study Template" width="1080" height="1080" exportWidth="1080" exportHeight="1080"
+       precompose="dynamicResolution" bgcolor="#ff000000" totalTime="6000" fps="60" modifiedTime="0" amver="273" ffver="106">
+
+  <!-- Audio Track -->
+  <audio id="100" label="Audio_Main_Track" startTime="0" endTime="6000" src="audio.wav">
+    <gain value="1.0"/>
+  </audio>
+
+  <!-- Clip 01: Intro hold with anticipation slide-down exit -->
+  <shape id="101" label="Clip_01_Intro_Slide_Out" startTime="0" endTime="1200" fillType="media" fillImage="clip_01.jpg" mediaFillMode="fill" s=".rect">
+    <transform>
+      <location>
+        <kf t="0.00000" v="540.0,540.0,0.0"/>
+        <kf t="0.78000" v="540.0,540.0,0.0"/>
+        <kf t="1.00000" v="540.0,1049.5,0.0" e="cubicBezier 0.64 -0.18 0.96 -0.26"/>
+      </location>
+    </transform>
+    <property name="size" type="vec2" value="540.0,540.0"/>
+    <effect id="absent.tiles">
+      <property name="zoom" type="float" value="1.0"/>
+      <property name="offset" type="float" value="0.0"/>
+      <property name="mirror" type="switch" value="true"/>
+      <property name="vertical" type="switch" value="false"/>
+      <property name="angle" type="angle" value="0.0"/>
+      <property name="sizing" type="choice" value="2"/>
+      <property name="sampleInset" type="float" value="0.875"/>
+    </effect>
+    <effect id="absent.motionblur">
+      <property name="tune" type="float" value="1.5"/>
+      <property name="position" type="switch" value="true"/>
+      <property name="scale" type="switch" value="true"/>
+      <property name="rotation" type="switch" value="true"/>
+    </effect>
+    <effect id="absent.fade">
+      <property name="fadeIn" type="float" value="0.5"/>
+      <property name="fadeOut" type="float" value="0.0"/>
+      <property name="style" type="choice" value="1"/>
+    </effect>
+  </shape>
+
+  <!-- Clip 02: Drop entry with vertical oscillate bounce + velocity zoom 1.0 -> 1.39 -> 1.0 -->
+  <shape id="102" label="Clip_02_Drop_Oscillate_Zoom_In" startTime="1183" endTime="1700" fillType="media" fillImage="clip_02.jpg" mediaFillMode="fill" s=".rect">
+    <transform>
+      <location value="540.0,540.0,0.0"/>
+      <scale>
+        <kf t="0.00000" v="1.0,1.0"/>
+        <kf t="0.50000" v="1.38889,1.38889" e="cubicBezier 0.01 0.52 0.51 1.0"/>
+        <kf t="1.00000" v="1.0,1.0" e="cubicBezier 0.49 0.0 0.99 0.48"/>
+      </scale>
+    </transform>
+    <property name="size" type="vec2" value="540.0,540.0"/>
+    <effect id="absent.tiles">
+      <property name="zoom" type="float" value="1.0"/>
+      <property name="offset" type="float" value="0.0"/>
+      <property name="mirror" type="switch" value="true"/>
+      <property name="vertical" type="switch" value="false"/>
+      <property name="angle" type="angle" value="0.0"/>
+      <property name="sizing" type="choice" value="2"/>
+      <property name="sampleInset" type="float" value="0.875"/>
+    </effect>
+    <effect id="absent.motionblur">
+      <property name="tune" type="float" value="1.5"/>
+      <property name="position" type="switch" value="true"/>
+      <property name="scale" type="switch" value="true"/>
+      <property name="rotation" type="switch" value="true"/>
+    </effect>
+    <effect id="absent.oscillate">
+      <property name="direction" type="choice" value="0"/>
+      <property name="angle" type="angle" value="90.0"/>
+      <property name="frequency" type="float" value="3.86"/>
+      <property name="magnitude" type="float">
+        <kf t="0.00000" v="630.0"/>
+        <kf t="1.00000" v="0.0" e="cubicBezier 0.0 1.0 0.0 1.0"/>
+      </property>
+      <property name="wave" type="choice" value="0"/>
+      <property name="phase" type="float" value="48.67"/>
+    </effect>
+    <effect id="absent.exposure">
+      <property name="stops" type="float">
+        <kf t="0.00000" v="0.25"/>
+        <kf t="0.50000" v="0.0" e="cubicBezier 0.0 0.0 0.0 1.0"/>
+        <kf t="1.00000" v="-0.50"/>
+      </property>
+      <property name="offset" type="float" value="0.0"/>
+      <property name="gamma" type="float" value="1.0"/>
+      <property name="soft" type="switch" value="true"/>
+    </effect>
+  </shape>
+
+  <!-- Clip 03: Alternating velocity zoom 1.39 -> 1.0 -> 1.39 -->
+  <shape id="103" label="Clip_03_Velocity_Zoom_Out" startTime="1683" endTime="2400" fillType="media" fillImage="clip_03.jpg" mediaFillMode="fill" s=".rect">
+    <transform>
+      <location value="540.0,540.0,0.0"/>
+      <scale>
+        <kf t="0.00000" v="1.38889,1.38889"/>
+        <kf t="0.50000" v="1.0,1.0" e="cubicBezier 0.01 0.52 0.51 1.0"/>
+        <kf t="1.00000" v="1.38889,1.38889" e="cubicBezier 0.49 0.0 0.99 0.48"/>
+      </scale>
+    </transform>
+    <property name="size" type="vec2" value="540.0,540.0"/>
+    <effect id="absent.tiles">
+      <property name="zoom" type="float" value="1.0"/>
+      <property name="offset" type="float" value="0.0"/>
+      <property name="mirror" type="switch" value="true"/>
+      <property name="vertical" type="switch" value="false"/>
+      <property name="angle" type="angle" value="0.0"/>
+      <property name="sizing" type="choice" value="2"/>
+      <property name="sampleInset" type="float" value="0.875"/>
+    </effect>
+    <effect id="absent.motionblur">
+      <property name="tune" type="float" value="1.5"/>
+      <property name="position" type="switch" value="true"/>
+      <property name="scale" type="switch" value="true"/>
+      <property name="rotation" type="switch" value="true"/>
+    </effect>
+    <effect id="absent.exposure">
+      <property name="stops" type="float">
+        <kf t="0.00000" v="0.25"/>
+        <kf t="0.50000" v="0.0" e="cubicBezier 0.0 0.0 0.0 1.0"/>
+        <kf t="1.00000" v="-0.50"/>
+      </property>
+      <property name="offset" type="float" value="0.0"/>
+      <property name="gamma" type="float" value="1.0"/>
+      <property name="soft" type="switch" value="true"/>
+    </effect>
+  </shape>
+
+  <!-- Clip 04: Extended beat hold under shutter group + climax stutter hits -->
+  <shape id="104" label="Clip_04_Velocity_Zoom_Finale" startTime="2383" endTime="6000" fillType="media" fillImage="clip_04.jpg" mediaFillMode="fill" s=".rect">
+    <transform>
+      <location value="540.0,540.0,0.0"/>
+      <scale>
+        <kf t="0.00000" v="1.0,1.0"/>
+        <kf t="0.25000" v="1.38889,1.38889" e="cubicBezier 0.01 0.52 0.51 1.0"/>
+        <kf t="1.00000" v="1.05,1.05" e="cubicBezier 0.49 0.0 0.99 0.48"/>
+      </scale>
+    </transform>
+    <property name="size" type="vec2" value="540.0,540.0"/>
+    <effect id="absent.tiles">
+      <property name="zoom" type="float" value="1.0"/>
+      <property name="offset" type="float" value="0.0"/>
+      <property name="mirror" type="switch" value="true"/>
+      <property name="vertical" type="switch" value="false"/>
+      <property name="angle" type="angle" value="0.0"/>
+      <property name="sizing" type="choice" value="2"/>
+      <property name="sampleInset" type="float" value="0.875"/>
+    </effect>
+    <effect id="absent.motionblur">
+      <property name="tune" type="float" value="1.5"/>
+      <property name="position" type="switch" value="true"/>
+      <property name="scale" type="switch" value="true"/>
+      <property name="rotation" type="switch" value="true"/>
+    </effect>
+    <effect id="absent.exposure">
+      <property name="stops" type="float">
+        <kf t="0.00000" v="0.25"/>
+        <kf t="0.30000" v="0.0" e="cubicBezier 0.0 0.0 0.0 1.0"/>
+        <kf t="1.00000" v="-0.35"/>
+      </property>
+      <property name="offset" type="float" value="0.0"/>
+      <property name="gamma" type="float" value="1.0"/>
+      <property name="soft" type="switch" value="true"/>
+    </effect>
+  </shape>
+
+  <!-- Beat Impact 01: Drop Circular Ripple Adjustment Layer -->
+  <shape id="201" label="Hit_Adjustment_Circular_Ripple" startTime="1183" endTime="1700" fillType="color" s=".rect">
+    <transform><location value="540.0,540.0,0.0"/></transform>
+    <fillColor value="#ffffffff"/>
+    <property name="size" type="vec2" value="540.0,540.0"/>
+    <effect id="absent.backdrop">
+      <property name="mix" type="float" value="0.0"/>
+      <property name="mask" type="switch" value="true"/>
+      <property name="spill" type="switch" value="true"/>
+    </effect>
+    <effect id="absent.circularripple">
+      <property name="frequency" type="float">
+        <kf t="0.00000" v="5.72"/>
+        <kf t="1.00000" v="1.0" e="cubicBezier 0.0 0.49 0.26 1.0"/>
+      </property>
+      <property name="strength" type="float">
+        <kf t="0.00000" v="0.04"/>
+        <kf t="1.00000" v="0.0"/>
+      </property>
+      <property name="phase" type="float" value="0.0"/>
+      <property name="radius" type="float" value="0.8"/>
+      <property name="feather" type="float" value="0.1"/>
+      <property name="reach" type="float" value="1.0"/>
+      <property name="style" type="choice" value="1"/>
+    </effect>
+  </shape>
+
+  <!-- Beat Impact 02: Opposing Dual Half-Screen Wipe Flash Bars across Cut -->
+  <shape id="202" label="Accent_Dual_Half_Wipe_Left" startTime="1633" endTime="1700" fillType="color" s=".rect">
+    <transform><location value="540.0,540.0,0.0"/><scale value="-1.0,1.0"/></transform>
+    <fillColor value="#ffffffff"/>
+    <property name="size" type="vec2" value="540.0,540.0"/>
+    <effect id="absent.wipe">
+      <property name="start" type="float" value="0.5"/>
+      <property name="end" type="float" value="1.0"/>
+      <property name="angle" type="angle" value="0.0"/>
+      <property name="softness" type="float" value="0.0"/>
+      <property name="feather" type="float" value="0.0"/>
+      <property name="style" type="choice" value="1"/>
+    </effect>
+  </shape>
+  <shape id="203" label="Accent_Dual_Half_Wipe_Right" startTime="1683" endTime="1750" fillType="color" s=".rect">
+    <transform><location value="540.0,540.0,0.0"/></transform>
+    <fillColor value="#ffffffff"/>
+    <property name="size" type="vec2" value="540.0,540.0"/>
+    <effect id="absent.wipe">
+      <property name="start" type="float" value="0.5"/>
+      <property name="end" type="float" value="1.0"/>
+      <property name="angle" type="angle" value="0.0"/>
+      <property name="softness" type="float" value="0.0"/>
+      <property name="feather" type="float" value="0.0"/>
+      <property name="style" type="choice" value="1"/>
+    </effect>
+  </shape>
+
+  <!-- Beat Impact 03: Short 82ms Turbulent Displace Glitch Slice -->
+  <shape id="204" label="Hit_Adjustment_Turbulent_Glitch" startTime="2350" endTime="2432" fillType="color" s=".rect">
+    <transform><location value="540.0,540.0,0.0"/></transform>
+    <fillColor value="#ffffffff"/>
+    <property name="size" type="vec2" value="540.0,540.0"/>
+    <effect id="absent.backdrop">
+      <property name="mix" type="float" value="0.0"/>
+      <property name="mask" type="switch" value="true"/>
+      <property name="spill" type="switch" value="true"/>
+    </effect>
+    <effect id="absent.turbulentdisplace">
+      <property name="strength" type="float" value="0.25"/>
+      <property name="evolution" type="float" value="0.16"/>
+      <property name="direction" type="choice" value="1"/>
+      <property name="scale" type="float" value="0.88"/>
+      <property name="stretch" type="vec2" value="0.07,1.0"/>
+      <property name="seed" type="float" value="0.0"/>
+      <property name="screenSpace" type="switch" value="false"/>
+      <property name="octaves" type="float" value="4.0"/>
+      <property name="bias" type="float" value="-0.075"/>
+      <property name="singleAxis" type="switch" value="true"/>
+      <property name="style" type="choice" value="1"/>
+    </effect>
+  </shape>
+
+  <!-- Group: Rotating Exclude-Mask Shutter Frame -->
+  <embedScene id="300" label="Group_Exclude_Mask_Rotating_Shutter" startTime="3100" endTime="4012" speed="1.15">
+    <transform>
+      <location value="540.0,540.0,0.0"/>
+      <scale value="1.36,1.36"/>
+      <rotation>
+        <kf t="0.00000" v="-90.0"/>
+        <kf t="0.51668" v="0.0" e="cubicBezier 0.42 0.0 1.0 0.0"/>
+        <kf t="1.00000" v="90.0" e="cubicBezier 0.0 1.0 0.58 1.0"/>
+      </rotation>
+    </transform>
+    <scene width="1080" height="1080" fps="60" totalTime="1049" precompose="dynamicResolution" bgcolor="#00000000">
+      <shape id="301" label="Shutter_Outer_Plate" startTime="0" endTime="1049" fillType="color" s=".rect">
+        <transform><location value="540.0,540.0,0.0"/></transform>
+        <fillColor>
+          <kf t="0.00000" v="#ff000000"/>
+          <kf t="0.51668" v="#ffffffff" e="cubicBezier 0.42 0.0 1.0 1.0"/>
+          <kf t="1.00000" v="#ff000000" e="cubicBezier 0.0 0.0 0.58 1.0"/>
+        </fillColor>
+        <property name="size" type="vec2" value="540.0,540.0"/>
+      </shape>
+      <shape id="302" label="Shutter_Center_Exclude_Window" startTime="0" endTime="1049" fillType="color" blending="exclude" s=".rect">
+        <transform><location value="540.0,540.0,0.0"/></transform>
+        <fillColor value="#ffffffff"/>
+        <property name="size" type="vec2">
+          <kf t="0.00000" v="540.0,540.0"/>
+          <kf t="0.51668" v="108.0,540.0" e="cubicBezier 0.42 0.0 1.0 1.0"/>
+          <kf t="1.00000" v="540.0,540.0" e="cubicBezier 0.0 0.0 0.58 1.0"/>
+        </property>
+      </shape>
+    </scene>
+  </embedScene>
+
+  <!-- Climax Beat Stutter: Bulge Punch + 3x Alternating Stretch/Invert Adjustment Hits -->
+  <shape id="401" label="Hit_Adjustment_Bulge_Punch" startTime="4900" endTime="4999" fillType="color" s=".rect">
+    <transform><location value="540.0,540.0,0.0"/></transform>
+    <fillColor value="#ffffffff"/>
+    <property name="size" type="vec2" value="540.0,540.0"/>
+    <effect id="absent.backdrop">
+      <property name="mix" type="float" value="0.0"/>
+      <property name="mask" type="switch" value="true"/>
+      <property name="spill" type="switch" value="true"/>
+    </effect>
+    <effect id="absent.bulge">
+      <property name="center" type="point" value="0.5,0.5"/>
+      <property name="amount" type="float" value="0.5"/>
+      <property name="radius" type="float" value="2.5"/>
+      <property name="reach" type="choice" value="1"/>
+      <property name="curve" type="choice" value="1"/>
+    </effect>
+  </shape>
+  <shape id="402" label="Hit_Adjustment_Stretch_Invert_1" startTime="4967" endTime="5051" fillType="color" s=".rect">
+    <transform><location value="540.0,540.0,0.0"/></transform>
+    <fillColor value="#ffffffff"/>
+    <property name="size" type="vec2" value="540.0,540.0"/>
+    <effect id="absent.backdrop">
+      <property name="mix" type="float" value="0.0"/>
+      <property name="mask" type="switch" value="true"/>
+      <property name="spill" type="switch" value="true"/>
+    </effect>
+    <effect id="absent.stretchaxis">
+      <property name="scale" type="float" value="2.02"/>
+      <property name="angle" type="angle" value="0.0"/>
+      <property name="mask" type="switch" value="false"/>
+      <property name="style" type="choice" value="1"/>
+    </effect>
+    <effect id="absent.invert">
+      <property name="red" type="float" value="1.0"/>
+      <property name="green" type="float" value="1.0"/>
+      <property name="blue" type="float" value="1.0"/>
+    </effect>
+  </shape>
+  <shape id="403" label="Hit_Adjustment_Stretch_Vertical_2" startTime="5017" endTime="5101" fillType="color" s=".rect">
+    <transform><location value="540.0,540.0,0.0"/></transform>
+    <fillColor value="#ffffffff"/>
+    <property name="size" type="vec2" value="540.0,540.0"/>
+    <effect id="absent.backdrop">
+      <property name="mix" type="float" value="0.0"/>
+      <property name="mask" type="switch" value="true"/>
+      <property name="spill" type="switch" value="true"/>
+    </effect>
+    <effect id="absent.stretchaxis">
+      <property name="scale" type="float" value="4.14"/>
+      <property name="angle" type="angle" value="90.0"/>
+      <property name="mask" type="switch" value="false"/>
+      <property name="style" type="choice" value="1"/>
+    </effect>
+  </shape>
+  <shape id="404" label="Hit_Adjustment_Stretch_Invert_3" startTime="5067" endTime="5151" fillType="color" s=".rect">
+    <transform><location value="540.0,540.0,0.0"/></transform>
+    <fillColor value="#ffffffff"/>
+    <property name="size" type="vec2" value="540.0,540.0"/>
+    <effect id="absent.backdrop">
+      <property name="mix" type="float" value="0.0"/>
+      <property name="mask" type="switch" value="true"/>
+      <property name="spill" type="switch" value="true"/>
+    </effect>
+    <effect id="absent.stretchaxis">
+      <property name="scale" type="float" value="2.87"/>
+      <property name="angle" type="angle" value="90.0"/>
+      <property name="mask" type="switch" value="false"/>
+      <property name="style" type="choice" value="1"/>
+    </effect>
+    <effect id="absent.invert">
+      <property name="red" type="float" value="1.0"/>
+      <property name="green" type="float" value="1.0"/>
+      <property name="blue" type="float" value="1.0"/>
+    </effect>
+  </shape>
+
+  <!-- Outro Strobe Overlay -->
+  <shape id="405" label="Overlay_Strobe_Outro_Blink_Flicker" startTime="5150" endTime="6000" fillType="color" s=".rect">
+    <transform>
+      <location value="540.0,540.0,0.0"/>
+      <opacity>
+        <kf t="0.00000" v="1.0"/>
+        <kf t="1.00000" v="0.0" e="cubicBezier 0.42 0.0 1.0 1.0"/>
+      </opacity>
+    </transform>
+    <fillColor value="#ff000000"/>
+    <property name="size" type="vec2" value="540.0,540.0"/>
+    <effect id="absent.blink">
+      <property name="frequency" type="float" value="2.0"/>
+      <property name="style" type="choice" value="1"/>
+    </effect>
+    <effect id="absent.flicker">
+      <property name="speed" type="float" value="10.0"/>
+      <property name="intensity" type="float" value="0.75"/>
+      <property name="seed" type="float" value="0.0"/>
+      <property name="style" type="choice" value="1"/>
+      <property name="wave" type="choice" value="1"/>
+    </effect>
+  </shape>
+
+  <!-- Three-Layer Pro Color Correction Stack (Top Adjustment Layers) -->
+  <shape id="901" label="CC_Base_Color_Replace_Sharpen" startTime="0" endTime="6000" fillType="color" s=".rect">
+    <transform><location value="540.0,540.0,0.0"/></transform>
+    <fillColor value="#ffffffff"/>
+    <property name="size" type="vec2" value="540.0,540.0"/>
+    <effect id="absent.backdrop">
+      <property name="mix" type="float" value="0.0"/>
+      <property name="mask" type="switch" value="true"/>
+      <property name="spill" type="switch" value="true"/>
+    </effect>
+    <effect id="absent.replacecolor">
+      <property name="source" type="color" value="#ff1214ff"/>
+      <property name="target" type="color" value="#ff294562"/>
+      <property name="tolerance" type="float" value="1.4"/>
+      <property name="softness" type="float" value="0.7"/>
+      <property name="alpha" type="float" value="1.0"/>
+      <property name="lockLuminance" type="switch" value="true"/>
+      <property name="choke" type="float" value="2.0"/>
+      <property name="match" type="choice" value="1"/>
+    </effect>
+    <effect id="absent.saturationvibrance">
+      <property name="saturation" type="float" value="0.50"/>
+      <property name="vibrance" type="float" value="1.0"/>
+    </effect>
+    <effect id="absent.sharpen">
+      <property name="sharpness" type="float" value="0.11"/>
+      <property name="radius" type="float" value="1.0"/>
+      <property name="style" type="choice" value="1"/>
+    </effect>
+  </shape>
+
+  <shape id="902" label="CC_Darken_Shadow_Channel_Remap" startTime="0" endTime="6000" fillType="color" blending="darken" s=".rect">
+    <transform><location value="540.0,540.0,0.0"/></transform>
+    <fillColor value="#ffffffff"/>
+    <property name="size" type="vec2" value="540.0,540.0"/>
+    <effect id="absent.backdrop">
+      <property name="mix" type="float" value="0.0"/>
+      <property name="mask" type="switch" value="true"/>
+      <property name="spill" type="switch" value="true"/>
+    </effect>
+    <effect id="absent.exposure">
+      <property name="stops" type="float" value="0.0"/>
+      <property name="offset" type="float" value="-0.03"/>
+      <property name="gamma" type="float" value="0.96"/>
+      <property name="soft" type="switch" value="true"/>
+    </effect>
+    <effect id="absent.saturationvibrance">
+      <property name="saturation" type="float" value="1.0"/>
+      <property name="vibrance" type="float" value="1.0"/>
+    </effect>
+    <effect id="absent.channelremap">
+      <property name="r" type="choice" value="0"/>
+      <property name="g" type="choice" value="4"/>
+      <property name="b" type="choice" value="3"/>
+      <property name="a" type="choice" value="4"/>
+    </effect>
+  </shape>
+
+  <shape id="903" label="CC_Screen_Horizontal_Bloom_Vignette" startTime="0" endTime="6000" fillType="color" blending="screen" s=".rect">
+    <transform><location value="540.0,540.0,0.0"/><opacity value="0.795"/></transform>
+    <fillColor value="#ffffffff"/>
+    <property name="size" type="vec2" value="540.0,540.0"/>
+    <effect id="absent.backdrop">
+      <property name="mix" type="float" value="0.0"/>
+      <property name="mask" type="switch" value="true"/>
+      <property name="spill" type="switch" value="true"/>
+    </effect>
+    <effect id="absent.directionalblur">
+      <property name="blurLength" type="float" value="1080.0"/>
+      <property name="angle" type="angle" value="0.0"/>
+      <property name="spread" type="choice" value="1"/>
+    </effect>
+    <effect id="absent.vignette">
+      <property name="extent" type="float" value="1.0"/>
+      <property name="rounding" type="float" value="0.0"/>
+      <property name="feather" type="float" value="0.73"/>
+      <property name="strength" type="float" value="1.0"/>
+      <property name="tint" type="float" value="1.0"/>
+      <property name="color" type="color" value="#ff000000"/>
+      <property name="punch" type="switch" value="false"/>
+      <property name="style" type="choice" value="1"/>
+    </effect>
+    <effect id="absent.offset">
+      <property name="offset" type="vec2" value="540.0,0.0"/>
+      <property name="seamFeather" type="float" value="0.0"/>
+      <property name="mask" type="switch" value="false"/>
+      <property name="style" type="choice" value="1"/>
+    </effect>
+    <effect id="absent.gaussianblur">
+      <property name="strength" type="float" value="0.655"/>
+    </effect>
+  </shape>
+</scene>

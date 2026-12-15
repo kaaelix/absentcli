@@ -1,0 +1,1784 @@
+from __future__ import annotations
+
+import copy
+import math
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+from .catalog import KEYFLOW_PRESETS, compute_keyflow_mirror
+
+LAYER_TAGS = {"shape", "text", "embedScene", "nullobj", "drawing", "camera", "model", "light", "audio"}
+VISUAL_TAGS = {"shape", "text", "embedScene", "drawing", "model"}
+
+
+def _all_ids(root: ET.Element) -> Set[int]:
+    ids: Set[int] = set()
+    for el in root.iter():
+        if el.tag in LAYER_TAGS and "id" in el.attrib:
+            try:
+                ids.add(int(el.attrib["id"]))
+            except ValueError:
+                pass
+    return ids
+
+
+def _next_id(used: Set[int], preferred: Optional[int] = None) -> int:
+    if preferred is not None and preferred not in used:
+        used.add(preferred)
+        return preferred
+    cand = (max(used) + 1) if used else 100
+    while cand in used:
+        cand += 1
+    used.add(cand)
+    return cand
+
+
+def _reassign_ids_recursive(el: ET.Element, used: Set[int]) -> int:
+    new_id = _next_id(used)
+    el.attrib["id"] = str(new_id)
+    inner = el.find("scene")
+    if inner is not None:
+        for ch in inner:
+            if ch.tag in LAYER_TAGS:
+                _reassign_ids_recursive(ch, used)
+    return new_id
+
+
+def _find_layer(root: ET.Element, layer_id: int) -> Tuple[Optional[ET.Element], Optional[ET.Element], int]:
+    """Return (parent_container, layer_elem, child_index) searching root and nested <embedScene>/<scene>."""
+    target = str(layer_id)
+    for idx, ch in enumerate(list(root)):
+        if ch.tag in LAYER_TAGS and ch.attrib.get("id") == target:
+            return root, ch, idx
+        if ch.tag == "embedScene":
+            inner = ch.find("scene")
+            if inner is not None:
+                p, found, fidx = _find_layer(inner, layer_id)
+                if found is not None:
+                    return p, found, fidx
+    return None, None, -1
+
+
+def _write_xml(tree: ET.ElementTree, out_path: Path) -> None:
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    if hasattr(ET, "indent"):
+        ET.indent(tree, space="  ")
+    tree.write(out_path, encoding="utf-8", xml_declaration=True)
+
+
+# ---------------------------------------------------------------------------
+# 1. Group / Group & Mask / Group & Exclude Mask / Ungroup
+# ---------------------------------------------------------------------------
+
+def group_layers(
+    scene_path: Path,
+    out_path: Path,
+    layer_ids: List[int],
+    mode: str = "group",
+    label: str = "Group",
+    new_id: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Group selected root-level layers into an `<embedScene>` (mirrors StructureActions.kt::grouped).
+
+    Modes:
+      - `group`   : Plain precomp/group
+      - `mask`    : Group & Mask (top-most visual layer gets `blending="mask"`)
+      - `exclude` : Group & Exclude Mask (top-most visual layer gets `blending="exclude"`)
+    """
+    if mode not in ("group", "mask", "exclude"):
+        raise ValueError(f"Unknown group mode '{mode}' (expected group | mask | exclude)")
+    if not layer_ids:
+        raise ValueError("Provide at least one layer ID to group.")
+
+    tree = ET.parse(scene_path)
+    root = tree.getroot()
+    used_ids = _all_ids(root)
+    wanted = {str(i) for i in layer_ids}
+
+    children = list(root)
+    members: List[Tuple[int, ET.Element]] = [
+        (idx, el)
+        for idx, el in enumerate(children)
+        if el.tag in LAYER_TAGS and el.tag != "camera" and el.attrib.get("id") in wanted
+    ]
+    if not members:
+        raise ValueError(f"None of the requested layer IDs {layer_ids} were found at scene root.")
+
+    starts = [int(float(el.attrib.get("startTime", 0))) for _, el in members]
+    ends = [int(float(el.attrib.get("endTime", 0))) for _, el in members]
+    grp_start = min(starts)
+    grp_end = max(ends)
+    inner_dur = max(1, grp_end - grp_start)
+
+    w = root.attrib.get("width", "1080")
+    h = root.attrib.get("height", "1080")
+    fps = root.attrib.get("fps", "30")
+    grp_id = _next_id(used_ids, new_id)
+
+    # Identify top-most visual layer for mask/exclude blending
+    masked_el: Optional[ET.Element] = None
+    if mode in ("mask", "exclude"):
+        visuals = [el for _, el in members if el.tag in VISUAL_TAGS]
+        if len(visuals) < 2:
+            raise ValueError(f"Group mode '{mode}' requires at least 2 visual layers (content + mask shape).")
+        masked_el = visuals[-1]
+
+    embed = ET.Element(
+        "embedScene",
+        {
+            "id": str(grp_id),
+            "label": label,
+            "startTime": str(grp_start),
+            "endTime": str(grp_end),
+        },
+    )
+    tr = ET.SubElement(embed, "transform")
+    ET.SubElement(tr, "location", {"value": f"{float(w)/2:.1f},{float(h)/2:.1f},0.0"})
+    inner_scene = ET.SubElement(
+        embed,
+        "scene",
+        {
+            "width": str(w),
+            "height": str(h),
+            "fps": str(fps),
+            "totalTime": str(inner_dur),
+            "precompose": "dynamicResolution",
+        },
+    )
+
+    member_set = {el for _, el in members}
+    top_idx = members[-1][0]
+
+    for _, el in members:
+        moved = copy.deepcopy(el)
+        st = int(float(moved.attrib.get("startTime", 0)))
+        et = int(float(moved.attrib.get("endTime", st)))
+        moved.attrib["startTime"] = str(st - grp_start)
+        moved.attrib["endTime"] = str(et - grp_start)
+        if el is masked_el:
+            moved.attrib["blending"] = "mask" if mode == "mask" else "exclude"
+        inner_scene.append(moved)
+
+    # Rebuild root children placing the new <embedScene> at the top-most grouped layer's Z position
+    new_children: List[ET.Element] = []
+    for idx, el in enumerate(children):
+        if idx == top_idx:
+            new_children.append(embed)
+        elif el in member_set:
+            continue
+        else:
+            new_children.append(el)
+    root[:] = new_children
+
+    _write_xml(tree, out_path)
+    return {
+        "action": "group",
+        "mode": mode,
+        "groupId": grp_id,
+        "label": label,
+        "groupedIds": [int(el.attrib["id"]) for _, el in members],
+        "maskLayerId": int(masked_el.attrib["id"]) if masked_el is not None else None,
+        "startTime": grp_start,
+        "endTime": grp_end,
+        "output": str(out_path),
+    }
+
+
+def ungroup_layer(
+    scene_path: Path,
+    out_path: Path,
+    group_id: int,
+    clear_mask_blend: bool = True,
+) -> Dict[str, Any]:
+    """Ungroup an `<embedScene>` back into its parent scene, restoring absolute layer timing."""
+    tree = ET.parse(scene_path)
+    root = tree.getroot()
+    parent, grp, idx = _find_layer(root, group_id)
+    if parent is None or grp is None or grp.tag != "embedScene":
+        raise ValueError(f"Group <embedScene id=\"{group_id}\"> not found in {scene_path}")
+    inner = grp.find("scene")
+    if inner is None:
+        raise ValueError(f"<embedScene id=\"{group_id}\"> has no inner <scene>.")
+
+    grp_start = int(float(grp.attrib.get("startTime", 0)))
+    grp_end = int(float(grp.attrib.get("endTime", grp_start)))
+    in_cut = int(float(grp.attrib.get("inTime", 0)))
+
+    restored: List[ET.Element] = []
+    restored_ids: List[int] = []
+    for ch in list(inner):
+        if ch.tag not in LAYER_TAGS:
+            continue
+        item = copy.deepcopy(ch)
+        st = int(float(item.attrib.get("startTime", 0))) + grp_start - in_cut
+        et = int(float(item.attrib.get("endTime", 0))) + grp_start - in_cut
+        item.attrib["startTime"] = str(max(0, st))
+        item.attrib["endTime"] = str(max(max(0, st) + 1, min(grp_end, et) if grp_end > grp_start else et))
+        if clear_mask_blend and item.attrib.get("blending") in ("mask", "exclude"):
+            del item.attrib["blending"]
+        restored.append(item)
+        if "id" in item.attrib:
+            try:
+                restored_ids.append(int(item.attrib["id"]))
+            except ValueError:
+                pass
+
+    p_children = list(parent)
+    parent[:] = p_children[:idx] + restored + p_children[idx + 1 :]
+    _write_xml(tree, out_path)
+    return {
+        "action": "ungroup",
+        "groupId": group_id,
+        "restoredIds": restored_ids,
+        "count": len(restored),
+        "output": str(out_path),
+    }
+
+
+# ---------------------------------------------------------------------------
+# 2. Split Layer (with Exact Keyframe Re-Normalization)
+# ---------------------------------------------------------------------------
+
+def _parse_vec(raw: str) -> Optional[List[float]]:
+    parts = [p.strip() for p in raw.split(",")]
+    try:
+        return [float(p) for p in parts]
+    except ValueError:
+        return None
+
+
+def _format_vec(vals: List[float]) -> str:
+    return ",".join(f"{v:.4f}".rstrip("0").rstrip(".") if "." in f"{v:.4f}" else f"{v:.4f}" for v in vals)
+
+
+def _eval_kf_at(kfs: List[ET.Element], u: float) -> str:
+    parsed = sorted((float(k.attrib.get("t", 0.0)), k.attrib.get("v", "0")) for k in kfs)
+    if not parsed:
+        return "0"
+    if u <= parsed[0][0]:
+        return parsed[0][1]
+    if u >= parsed[-1][0]:
+        return parsed[-1][1]
+    for i in range(len(parsed) - 1):
+        t0, v0 = parsed[i]
+        t1, v1 = parsed[i + 1]
+        if t0 <= u <= t1:
+            vec0, vec1 = _parse_vec(v0), _parse_vec(v1)
+            if vec0 and vec1 and len(vec0) == len(vec1) and t1 > t0:
+                frac = (u - t0) / (t1 - t0)
+                return _format_vec([a + (b - a) * frac for a, b in zip(vec0, vec1)])
+            return v0
+    return parsed[-1][1]
+
+
+def _split_keyframes_in_element(el: ET.Element, u_cut: float, side: str) -> None:
+    """Re-normalize all `<kf>` lists inside a layer (skipping nested `<embedScene>/<scene>` internals)."""
+    for child in list(el):
+        if child.tag == "scene":
+            continue
+        kfs = [k for k in list(child) if k.tag == "kf"]
+        if kfs:
+            cut_val = _eval_kf_at(kfs, u_cut)
+            new_kfs: List[ET.Element] = []
+            if side == "left":
+                for k in kfs:
+                    t = float(k.attrib.get("t", 0.0))
+                    if t < u_cut - 1e-5:
+                        nk = copy.deepcopy(k)
+                        nk.attrib["t"] = f"{max(0.0, t / u_cut):.6f}"
+                        new_kfs.append(nk)
+                new_kfs.append(ET.Element("kf", {"t": "1.000000", "v": cut_val}))
+            else:
+                # Preserve easing of keyframe immediately preceding u_cut
+                prev_ease = None
+                for k in kfs:
+                    if float(k.attrib.get("t", 0.0)) <= u_cut + 1e-5:
+                        prev_ease = k.attrib.get("e")
+                start_attr = {"t": "0.000000", "v": cut_val}
+                if prev_ease:
+                    start_attr["e"] = prev_ease
+                new_kfs.append(ET.Element("kf", start_attr))
+                span = max(1e-6, 1.0 - u_cut)
+                for k in kfs:
+                    t = float(k.attrib.get("t", 0.0))
+                    if t > u_cut + 1e-5:
+                        nk = copy.deepcopy(k)
+                        nk.attrib["t"] = f"{min(1.0, (t - u_cut) / span):.6f}"
+                        new_kfs.append(nk)
+            # Replace only <kf> children while keeping any other nodes (e.g. <valueLink>)
+            non_kfs = [x for x in list(child) if x.tag != "kf"]
+            child[:] = non_kfs + new_kfs
+        else:
+            _split_keyframes_in_element(child, u_cut, side)
+
+
+def split_layer(
+    scene_path: Path,
+    out_path: Path,
+    layer_id: int,
+    at_ms: int,
+) -> Dict[str, Any]:
+    """Split a layer at `at_ms` into two layers with exact keyframe re-normalization & `inTime` advance."""
+    tree = ET.parse(scene_path)
+    root = tree.getroot()
+    used_ids = _all_ids(root)
+    parent, layer, idx = _find_layer(root, layer_id)
+    if parent is None or layer is None:
+        raise ValueError(f"Layer id={layer_id} not found in {scene_path}")
+
+    st = int(float(layer.attrib.get("startTime", 0)))
+    et = int(float(layer.attrib.get("endTime", 0)))
+    if not (st < at_ms < et):
+        raise ValueError(f"Split time {at_ms}ms must be strictly inside layer range ({st}..{et}ms).")
+
+    u_cut = (at_ms - st) / float(et - st)
+    left = copy.deepcopy(layer)
+    right = copy.deepcopy(layer)
+
+    left.attrib["endTime"] = str(at_ms)
+    right_id = _reassign_ids_recursive(right, used_ids)
+    right.attrib["startTime"] = str(at_ms)
+    right.attrib["endTime"] = str(et)
+
+    # Advance inTime for video/audio/embedScene clips on right half
+    if right.tag in ("audio", "embedScene") or "fillVideo" in right.attrib:
+        in_old = int(float(right.attrib.get("inTime", 0)))
+        spd = float(right.attrib.get("speed", 1.0))
+        right.attrib["inTime"] = str(int(round(in_old + (at_ms - st) * spd)))
+
+    _split_keyframes_in_element(left, u_cut, "left")
+    _split_keyframes_in_element(right, u_cut, "right")
+
+    p_children = list(parent)
+    parent[:] = p_children[:idx] + [left, right] + p_children[idx + 1 :]
+    _write_xml(tree, out_path)
+    return {
+        "action": "split",
+        "leftId": layer_id,
+        "rightId": right_id,
+        "splitAtMs": at_ms,
+        "uCut": round(u_cut, 5),
+        "output": str(out_path),
+    }
+
+
+# ---------------------------------------------------------------------------
+# 3. Duplicate, Copy Effects, Parent, Clipping Mask, Loop & Motion Presets
+# ---------------------------------------------------------------------------
+
+def duplicate_layer(
+    scene_path: Path,
+    out_path: Path,
+    layer_id: int,
+    offset_ms: int = 0,
+    label: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Deep-duplicate a layer (assigning fresh IDs recursively) with optional time shift."""
+    tree = ET.parse(scene_path)
+    root = tree.getroot()
+    used_ids = _all_ids(root)
+    parent, layer, idx = _find_layer(root, layer_id)
+    if parent is None or layer is None:
+        raise ValueError(f"Layer id={layer_id} not found in {scene_path}")
+
+    dup = copy.deepcopy(layer)
+    new_id = _reassign_ids_recursive(dup, used_ids)
+    if label:
+        dup.attrib["label"] = label
+    elif "label" in dup.attrib:
+        dup.attrib["label"] = f"{dup.attrib['label']} Copy"
+    if offset_ms != 0:
+        st = max(0, int(float(dup.attrib.get("startTime", 0))) + offset_ms)
+        et = max(st + 1, int(float(dup.attrib.get("endTime", st))) + offset_ms)
+        dup.attrib["startTime"] = str(st)
+        dup.attrib["endTime"] = str(et)
+
+    p_children = list(parent)
+    parent[:] = p_children[: idx + 1] + [dup] + p_children[idx + 1 :]
+    _write_xml(tree, out_path)
+    return {"action": "duplicate", "sourceId": layer_id, "newId": new_id, "offsetMs": offset_ms, "output": str(out_path)}
+
+
+def copy_effects(
+    scene_path: Path,
+    out_path: Path,
+    from_id: int,
+    to_ids: List[int],
+    replace: bool = False,
+) -> Dict[str, Any]:
+    """Copy all `<effect>` nodes from `from_id` onto each layer in `to_ids`."""
+    tree = ET.parse(scene_path)
+    root = tree.getroot()
+    _, src, _ = _find_layer(root, from_id)
+    if src is None:
+        raise ValueError(f"Source layer id={from_id} not found.")
+    effects = [el for el in list(src) if el.tag == "effect"]
+    if not effects:
+        raise ValueError(f"Source layer id={from_id} has no <effect> nodes to copy.")
+
+    updated: List[int] = []
+    for tid in to_ids:
+        _, dst, _ = _find_layer(root, tid)
+        if dst is None:
+            raise ValueError(f"Target layer id={tid} not found.")
+        if replace:
+            for old in [el for el in list(dst) if el.tag == "effect"]:
+                dst.remove(old)
+        for ef in effects:
+            dst.append(copy.deepcopy(ef))
+        updated.append(tid)
+
+    _write_xml(tree, out_path)
+    return {
+        "action": "copy-fx",
+        "fromId": from_id,
+        "toIds": updated,
+        "effectsCopied": len(effects),
+        "replaced": replace,
+        "output": str(out_path),
+    }
+
+
+def set_layer_parent(
+    scene_path: Path,
+    out_path: Path,
+    layer_ids: List[int],
+    parent_id: Optional[int] = None,
+    clipping_mask: Optional[bool] = None,
+) -> Dict[str, Any]:
+    """Set/clear `parent` (pass 0 to unparent) and/or `clippingMask` on target layers."""
+    tree = ET.parse(scene_path)
+    root = tree.getroot()
+    changed: List[int] = []
+    for lid in layer_ids:
+        _, el, _ = _find_layer(root, lid)
+        if el is None:
+            raise ValueError(f"Layer id={lid} not found.")
+        if parent_id is not None:
+            if parent_id == 0:
+                el.attrib.pop("parent", None)
+            else:
+                el.attrib["parent"] = str(parent_id)
+        if clipping_mask is not None:
+            if clipping_mask:
+                el.attrib["clippingMask"] = "true"
+            else:
+                el.attrib.pop("clippingMask", None)
+        changed.append(lid)
+
+    _write_xml(tree, out_path)
+    return {
+        "action": "parent",
+        "layerIds": changed,
+        "parentId": parent_id,
+        "clippingMask": clipping_mask,
+        "output": str(out_path),
+    }
+
+
+def set_keyframe_loop(
+    scene_path: Path,
+    out_path: Path,
+    layer_id: int,
+    prop: str,
+    mode: str = "repeat",
+    pause_ms: float = 0.0,
+) -> Dict[str, Any]:
+    """Set native AbsentMotion keyframe loop (`repeat`, `pingpong`, or `off`) + `loopPause` (mirrors CycleLoop.kt)."""
+    if mode not in ("repeat", "pingpong", "off"):
+        raise ValueError(f"Unknown loop mode '{mode}' (expected repeat | pingpong | off)")
+    tree = ET.parse(scene_path)
+    root = tree.getroot()
+    _, layer, _ = _find_layer(root, layer_id)
+    if layer is None:
+        raise ValueError(f"Layer id={layer_id} not found.")
+
+    target: Optional[ET.Element] = None
+    tr = layer.find("transform")
+    if tr is not None:
+        target = tr.find(prop)
+    if target is None:
+        for p in layer.findall("property"):
+            if p.attrib.get("name") == prop:
+                target = p
+                break
+    if target is None:
+        for ef in layer.findall("effect"):
+            for p in ef.findall("property"):
+                if p.attrib.get("name") == prop:
+                    target = p
+                    break
+            if target is not None:
+                break
+    if target is None:
+        raise ValueError(f"Property '{prop}' not found on layer id={layer_id}.")
+
+    if mode == "off":
+        target.attrib.pop("loop", None)
+        target.attrib.pop("loopPause", None)
+    else:
+        st = int(float(layer.attrib.get("startTime", 0)))
+        et = int(float(layer.attrib.get("endTime", st + 1000)))
+        dur = max(1.0, float(et - st))
+        pause_norm = max(0.0, min(0.95, pause_ms / dur))
+        target.attrib["loop"] = mode
+        if pause_norm > 0:
+            target.attrib["loopPause"] = f"{pause_norm:.4f}"
+        else:
+            target.attrib.pop("loopPause", None)
+
+    _write_xml(tree, out_path)
+    return {"action": "loop", "layerId": layer_id, "prop": prop, "mode": mode, "pauseMs": pause_ms, "output": str(out_path)}
+
+
+MOTION_PRESETS = (
+    "zoom-in", "zoom-out", "pop-in", "fade-in", "fade-out",
+    "slide-left", "slide-right", "slide-up", "slide-down",
+    "spin-in", "spin-out", "whip-left", "whip-right",
+)
+
+
+def apply_motion_preset(
+    scene_path: Path,
+    out_path: Path,
+    layer_id: int,
+    preset: str,
+    dur_frac: float = 0.35,
+    keyflow: str = "silk",
+) -> Dict[str, Any]:
+    """Inject a Keyflow-curved motion animation preset directly onto a layer's `<transform>`."""
+    p = preset.lower()
+    if p not in MOTION_PRESETS:
+        raise ValueError(f"Unknown motion preset '{preset}'. Available: {', '.join(MOTION_PRESETS)}")
+
+    tree = ET.parse(scene_path)
+    root = tree.getroot()
+    _, layer, _ = _find_layer(root, layer_id)
+    if layer is None:
+        raise ValueError(f"Layer id={layer_id} not found.")
+
+    w = float(root.attrib.get("width", 1080))
+    h = float(root.attrib.get("height", 1080))
+    kf = compute_keyflow_mirror(*KEYFLOW_PRESETS.get(keyflow.lower(), KEYFLOW_PRESETS["silk"]))
+    arrive_e = _bezier_expr(kf["arrive"])
+    depart_e = _bezier_expr(kf["depart"])
+    df = max(0.1, min(0.9, float(dur_frac)))
+
+    tr = layer.find("transform")
+    if tr is None:
+        tr = ET.SubElement(layer, "transform")
+
+    # Read current anchor location
+    loc_el = tr.find("location")
+    cx, cy, cz = w / 2.0, h / 2.0, 0.0
+    if loc_el is not None and "value" in loc_el.attrib:
+        v = _parse_vec(loc_el.attrib["value"])
+        if v and len(v) >= 2:
+            cx, cy = v[0], v[1]
+            cz = v[2] if len(v) > 2 else 0.0
+
+    def set_chan(tag: str, keys: List[Tuple[float, str, Optional[str]]]) -> None:
+        old = tr.find(tag)
+        if old is not None:
+            tr.remove(old)
+        ch = ET.SubElement(tr, tag)
+        for t, v, ease in keys:
+            attr = {"t": f"{t:.6f}", "v": v}
+            if ease:
+                attr["e"] = ease
+            ET.SubElement(ch, "kf", attr)
+
+    if p == "zoom-in":
+        set_chan("scale", [(0.0, "1.45,1.45", arrive_e), (df, "1.0,1.0", None), (1.0, "1.0,1.0", None)])
+    elif p == "zoom-out":
+        set_chan("scale", [(0.0, "1.0,1.0", None), (1.0 - df, "1.0,1.0", depart_e), (1.0, "1.45,1.45", None)])
+    elif p == "pop-in":
+        pop_e = _bezier_expr(compute_keyflow_mirror(*KEYFLOW_PRESETS["elastic"])["arrive"])
+        set_chan("scale", [(0.0, "0.62,0.62", pop_e), (df, "1.0,1.0", None), (1.0, "1.0,1.0", None)])
+        set_chan("opacity", [(0.0, "0.0", arrive_e), (df * 0.6, "1.0", None), (1.0, "1.0", None)])
+    elif p == "fade-in":
+        set_chan("opacity", [(0.0, "0.0", arrive_e), (df, "1.0", None), (1.0, "1.0", None)])
+    elif p == "fade-out":
+        set_chan("opacity", [(0.0, "1.0", None), (1.0 - df, "1.0", depart_e), (1.0, "0.0", None)])
+    elif p == "slide-left":
+        set_chan("location", [(0.0, f"{cx + w*0.65:.1f},{cy:.1f},{cz:.1f}", arrive_e), (df, f"{cx:.1f},{cy:.1f},{cz:.1f}", None), (1.0, f"{cx:.1f},{cy:.1f},{cz:.1f}", None)])
+    elif p == "slide-right":
+        set_chan("location", [(0.0, f"{cx - w*0.65:.1f},{cy:.1f},{cz:.1f}", arrive_e), (df, f"{cx:.1f},{cy:.1f},{cz:.1f}", None), (1.0, f"{cx:.1f},{cy:.1f},{cz:.1f}", None)])
+    elif p == "slide-up":
+        set_chan("location", [(0.0, f"{cx:.1f},{cy + h*0.55:.1f},{cz:.1f}", arrive_e), (df, f"{cx:.1f},{cy:.1f},{cz:.1f}", None), (1.0, f"{cx:.1f},{cy:.1f},{cz:.1f}", None)])
+    elif p == "slide-down":
+        set_chan("location", [(0.0, f"{cx:.1f},{cy - h*0.55:.1f},{cz:.1f}", arrive_e), (df, f"{cx:.1f},{cy:.1f},{cz:.1f}", None), (1.0, f"{cx:.1f},{cy:.1f},{cz:.1f}", None)])
+    elif p == "spin-in":
+        set_chan("rotation", [(0.0, "-90.0", arrive_e), (df, "0.0", None), (1.0, "0.0", None)])
+    elif p == "spin-out":
+        set_chan("rotation", [(0.0, "0.0", None), (1.0 - df, "0.0", depart_e), (1.0, "90.0", None)])
+    elif p == "whip-left":
+        wh = compute_keyflow_mirror(*KEYFLOW_PRESETS["whip"])
+        set_chan("location", [(0.0, f"{cx + w:.1f},{cy:.1f},{cz:.1f}", _bezier_expr(wh["arrive"])), (0.45, f"{cx:.1f},{cy:.1f},{cz:.1f}", _bezier_expr(wh["depart"])), (1.0, f"{cx - w:.1f},{cy:.1f},{cz:.1f}", None)])
+    elif p == "whip-right":
+        wh = compute_keyflow_mirror(*KEYFLOW_PRESETS["whip"])
+        set_chan("location", [(0.0, f"{cx - w:.1f},{cy:.1f},{cz:.1f}", _bezier_expr(wh["arrive"])), (0.45, f"{cx:.1f},{cy:.1f},{cz:.1f}", _bezier_expr(wh["depart"])), (1.0, f"{cx + w:.1f},{cy:.1f},{cz:.1f}", None)])
+
+    _write_xml(tree, out_path)
+    return {"action": "motion", "layerId": layer_id, "preset": p, "keyflow": keyflow, "output": str(out_path)}
+
+
+# ---------------------------------------------------------------------------
+# 4. Extended Layer Menu Ops (Flip, Fit/Fill/Stretch, Crop, Trim, Copy-Style, Reorder, Flags, Delete, Reset)
+# ---------------------------------------------------------------------------
+
+def flip_layer(scene_path: Path, out_path: Path, layer_id: int, axis: str = "h") -> Dict[str, Any]:
+    """Flip layer horizontally (`h`) or vertically (`v`) by negating scale X or Y."""
+    tree = ET.parse(scene_path)
+    root = tree.getroot()
+    _, layer, _ = _find_layer(root, layer_id)
+    if layer is None:
+        raise ValueError(f"Layer id={layer_id} not found.")
+    tr = layer.find("transform")
+    if tr is None:
+        tr = ET.SubElement(layer, "transform")
+    sc = tr.find("scale")
+    if sc is None:
+        sc = ET.SubElement(tr, "scale", {"value": "1.0,1.0"})
+    idx = 0 if axis.lower().startswith("h") else 1
+
+    def negate(vstr: str) -> str:
+        vec = _parse_vec(vstr) or [1.0, 1.0]
+        while len(vec) < 2:
+            vec.append(1.0)
+        vec[idx] = -vec[idx]
+        return _format_vec(vec)
+
+    kfs = sc.findall("kf")
+    if kfs:
+        for k in kfs:
+            k.attrib["v"] = negate(k.attrib.get("v", "1,1"))
+    else:
+        sc.attrib["value"] = negate(sc.attrib.get("value", "1,1"))
+    _write_xml(tree, out_path)
+    return {"action": "flip", "layerId": layer_id, "axis": "h" if idx == 0 else "v", "output": str(out_path)}
+
+
+def fit_layer_to_canvas(scene_path: Path, out_path: Path, layer_id: int, mode: str = "fill") -> Dict[str, Any]:
+    """Fit, fill, or stretch layer to canvas center & dimensions."""
+    if mode not in ("fit", "fill", "stretch"):
+        raise ValueError("fit mode must be fit | fill | stretch")
+    tree = ET.parse(scene_path)
+    root = tree.getroot()
+    _, layer, _ = _find_layer(root, layer_id)
+    if layer is None:
+        raise ValueError(f"Layer id={layer_id} not found.")
+    w = float(root.attrib.get("width", 1080))
+    h = float(root.attrib.get("height", 1080))
+    if layer.attrib.get("fillType") == "media":
+        layer.attrib["mediaFillMode"] = mode
+    tr = layer.find("transform")
+    if tr is None:
+        tr = ET.SubElement(layer, "transform")
+    for tag, val in (("location", f"{w/2:.1f},{h/2:.1f},0.0"), ("scale", "1.0,1.0"), ("rotation", "0.0")):
+        old = tr.find(tag)
+        if old is not None:
+            tr.remove(old)
+        ET.SubElement(tr, tag, {"value": val})
+    sz = next((p for p in layer.findall("property") if p.attrib.get("name") == "size"), None)
+    if sz is not None:
+        sz.attrib["value"] = f"{w/2:.1f},{h/2:.1f}"
+    elif layer.tag == "shape":
+        ET.SubElement(layer, "property", {"name": "size", "type": "vec2", "value": f"{w/2:.1f},{h/2:.1f}"})
+    _write_xml(tree, out_path)
+    return {"action": "fit", "layerId": layer_id, "mode": mode, "canvas": [int(w), int(h)], "output": str(out_path)}
+
+
+def crop_layer(scene_path: Path, out_path: Path, layer_id: int, crop: Tuple[float, float, float, float]) -> Dict[str, Any]:
+    """Set normalized `mediaCrop="left,top,right,bottom"` on a media layer."""
+    l, t, r, b = crop
+    l = max(0.0, min(0.99, l))
+    t = max(0.0, min(0.99, t))
+    r = max(l + 0.01, min(1.0, r))
+    b = max(t + 0.01, min(1.0, b))
+    tree = ET.parse(scene_path)
+    root = tree.getroot()
+    _, layer, _ = _find_layer(root, layer_id)
+    if layer is None:
+        raise ValueError(f"Layer id={layer_id} not found.")
+    layer.attrib["mediaCrop"] = f"{l:.4f},{t:.4f},{r:.4f},{b:.4f}"
+    _write_xml(tree, out_path)
+    return {"action": "crop", "layerId": layer_id, "mediaCrop": [l, t, r, b], "output": str(out_path)}
+
+
+def trim_layer_time(
+    scene_path: Path,
+    out_path: Path,
+    layer_id: int,
+    start_ms: Optional[int] = None,
+    end_ms: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Adjust a layer's `startTime` and/or `endTime` in scene XML."""
+    tree = ET.parse(scene_path)
+    root = tree.getroot()
+    _, layer, _ = _find_layer(root, layer_id)
+    if layer is None:
+        raise ValueError(f"Layer id={layer_id} not found.")
+    old_st = int(float(layer.attrib.get("startTime", 0)))
+    old_et = int(float(layer.attrib.get("endTime", old_st + 1000)))
+    new_st = max(0, start_ms) if start_ms is not None else old_st
+    new_et = max(new_st + 1, end_ms) if end_ms is not None else max(new_st + 1, old_et)
+    layer.attrib["startTime"] = str(new_st)
+    layer.attrib["endTime"] = str(new_et)
+    if new_st > old_st and (layer.tag in ("audio", "embedScene") or "fillVideo" in layer.attrib):
+        in_old = int(float(layer.attrib.get("inTime", 0)))
+        spd = float(layer.attrib.get("speed", 1.0))
+        layer.attrib["inTime"] = str(int(round(in_old + (new_st - old_st) * spd)))
+    _write_xml(tree, out_path)
+    return {"action": "trim", "layerId": layer_id, "startTime": new_st, "endTime": new_et, "output": str(out_path)}
+
+
+def copy_layer_style(scene_path: Path, out_path: Path, from_id: int, to_ids: List[int]) -> Dict[str, Any]:
+    """Copy fillColor, gradient, path-stroke, border/shadow edges, and blending mode between layers."""
+    tree = ET.parse(scene_path)
+    root = tree.getroot()
+    _, src, _ = _find_layer(root, from_id)
+    if src is None:
+        raise ValueError(f"Source layer id={from_id} not found.")
+    style_tags = ("fillColor", "gradient", "path-stroke", "border", "shadow")
+    src_nodes = [copy.deepcopy(el) for el in list(src) if el.tag in style_tags]
+    src_blend = src.attrib.get("blending")
+    for tid in to_ids:
+        _, dst, _ = _find_layer(root, tid)
+        if dst is None:
+            raise ValueError(f"Target layer id={tid} not found.")
+        for old in [el for el in list(dst) if el.tag in style_tags]:
+            dst.remove(old)
+        for n in src_nodes:
+            dst.append(copy.deepcopy(n))
+        if src_blend:
+            dst.attrib["blending"] = src_blend
+    _write_xml(tree, out_path)
+    return {"action": "copy-style", "fromId": from_id, "toIds": to_ids, "copiedTags": [n.tag for n in src_nodes], "output": str(out_path)}
+
+
+def reorder_layer(scene_path: Path, out_path: Path, layer_id: int, position: str) -> Dict[str, Any]:
+    """Change layer Z-order (`up`, `down`, `top`, `bottom`, or integer index)."""
+    tree = ET.parse(scene_path)
+    root = tree.getroot()
+    parent, layer, idx = _find_layer(root, layer_id)
+    if parent is None or layer is None:
+        raise ValueError(f"Layer id={layer_id} not found.")
+    children = list(parent)
+    children.pop(idx)
+    pos_l = position.strip().lower()
+    if pos_l == "up":
+        new_idx = min(len(children), idx + 1)
+    elif pos_l == "down":
+        new_idx = max(0, idx - 1)
+    elif pos_l == "top":
+        new_idx = len(children)
+    elif pos_l == "bottom":
+        new_idx = 0
+    else:
+        new_idx = max(0, min(len(children), int(pos_l)))
+    children.insert(new_idx, layer)
+    parent[:] = children
+    _write_xml(tree, out_path)
+    return {"action": "reorder", "layerId": layer_id, "fromIndex": idx, "toIndex": new_idx, "output": str(out_path)}
+
+
+def update_layer_flags(
+    scene_path: Path,
+    out_path: Path,
+    layer_id: int,
+    three_d: Optional[bool] = None,
+    hidden: Optional[bool] = None,
+    delete: bool = False,
+    reset_transform: bool = False,
+) -> Dict[str, Any]:
+    """Toggle `threeD`, `hidden`, reset `<transform>`, or delete a layer."""
+    tree = ET.parse(scene_path)
+    root = tree.getroot()
+    parent, layer, idx = _find_layer(root, layer_id)
+    if parent is None or layer is None:
+        raise ValueError(f"Layer id={layer_id} not found.")
+    if delete:
+        parent.remove(layer)
+        _write_xml(tree, out_path)
+        return {"action": "delete", "layerId": layer_id, "output": str(out_path)}
+    if three_d is not None:
+        if three_d:
+            layer.attrib["threeD"] = "true"
+        else:
+            layer.attrib.pop("threeD", None)
+    if hidden is not None:
+        if hidden:
+            layer.attrib["hidden"] = "true"
+        else:
+            layer.attrib.pop("hidden", None)
+    if reset_transform:
+        w = float(root.attrib.get("width", 1080))
+        h = float(root.attrib.get("height", 1080))
+        old = layer.find("transform")
+        if old is not None:
+            layer.remove(old)
+        tr = ET.SubElement(layer, "transform")
+        ET.SubElement(tr, "location", {"value": f"{w/2:.1f},{h/2:.1f},0.0"})
+    _write_xml(tree, out_path)
+    return {"action": "flags", "layerId": layer_id, "threeD": three_d, "hidden": hidden, "resetTransform": reset_transform, "output": str(out_path)}
+
+
+# ---------------------------------------------------------------------------
+# 5. Reusable Elements Library (`~/.cache/amx/elements/`)
+# ---------------------------------------------------------------------------
+
+ELEMENTS_DIR = Path.home() / ".cache" / "amx" / "elements"
+
+
+def save_element(scene_path: Path, layer_id: int, name: str, store_dir: Optional[Path] = None) -> Dict[str, Any]:
+    """Save a layer or `<embedScene>` group into the reusable Elements library."""
+    tree = ET.parse(scene_path)
+    root = tree.getroot()
+    _, layer, _ = _find_layer(root, layer_id)
+    if layer is None:
+        raise ValueError(f"Layer id={layer_id} not found in {scene_path}")
+    safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in name.strip()).strip("_") or f"element_{layer_id}"
+    edir = store_dir or ELEMENTS_DIR
+    edir.mkdir(parents=True, exist_ok=True)
+    out = edir / f"{safe}.xml"
+    el_copy = copy.deepcopy(layer)
+    t_el = ET.ElementTree(el_copy)
+    _write_xml(t_el, out)
+    return {"action": "save", "name": safe, "tag": layer.tag, "path": str(out)}
+
+
+def list_elements(store_dir: Optional[Path] = None) -> List[Dict[str, Any]]:
+    edir = store_dir or ELEMENTS_DIR
+    if not edir.is_dir():
+        return []
+    out = []
+    for fp in sorted(edir.glob("*.xml")):
+        try:
+            r = ET.parse(fp).getroot()
+            out.append({"name": fp.stem, "tag": r.tag, "label": r.attrib.get("label", fp.stem), "path": str(fp)})
+        except Exception:
+            out.append({"name": fp.stem, "tag": "unknown", "label": fp.stem, "path": str(fp)})
+    return out
+
+
+def insert_element(
+    scene_path: Path,
+    out_path: Path,
+    name: str,
+    start_ms: int = 0,
+    store_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Insert a saved Element into `scene.xml` at `start_ms` with fresh unique layer IDs."""
+    edir = store_dir or ELEMENTS_DIR
+    src_fp = edir / f"{name}.xml"
+    if not src_fp.is_file():
+        raise FileNotFoundError(f"Saved element '{name}' not found in {edir}")
+    tree = ET.parse(scene_path)
+    root = tree.getroot()
+    used_ids = _all_ids(root)
+    elem = copy.deepcopy(ET.parse(src_fp).getroot())
+    new_id = _reassign_ids_recursive(elem, used_ids)
+    old_st = int(float(elem.attrib.get("startTime", 0)))
+    old_et = int(float(elem.attrib.get("endTime", old_st + 2000)))
+    dur = max(1, old_et - old_st)
+    elem.attrib["startTime"] = str(max(0, start_ms))
+    elem.attrib["endTime"] = str(max(0, start_ms) + dur)
+    root.append(elem)
+    _write_xml(tree, out_path)
+    return {"action": "insert", "name": name, "newId": new_id, "startTime": max(0, start_ms), "endTime": max(0, start_ms) + dur, "output": str(out_path)}
+
+
+def delete_element(name: str, store_dir: Optional[Path] = None) -> Dict[str, Any]:
+    edir = store_dir or ELEMENTS_DIR
+    fp = edir / f"{name}.xml"
+    if not fp.is_file():
+        raise FileNotFoundError(f"Saved element '{name}' not found in {edir}")
+    fp.unlink()
+    return {"action": "delete", "name": name, "deleted": True}
+
+
+# ---------------------------------------------------------------------------
+# 6. Alight Motion v5 Parenting Helper (Auto-Orient to Path & Weighted Follow)
+# ---------------------------------------------------------------------------
+
+def _eval_bezier_y(x1: float, y1: float, x2: float, y2: float, u: float) -> float:
+    x1 = max(0.0, min(1.0, x1))
+    x2 = max(0.0, min(1.0, x2))
+    lo, hi = 0.0, 1.0
+    for _ in range(28):
+        s = 0.5 * (lo + hi)
+        bx = 3 * (1 - s) ** 2 * s * x1 + 3 * (1 - s) * s ** 2 * x2 + s ** 3
+        if bx < u:
+            lo = s
+        else:
+            hi = s
+    s = 0.5 * (lo + hi)
+    return 3 * (1 - s) ** 2 * s * y1 + 3 * (1 - s) * s ** 2 * y2 + s ** 3
+
+
+def _sample_location_at(kfs: List[Tuple[float, List[float], Optional[str]]], u: float) -> Tuple[float, float]:
+    if u <= kfs[0][0]:
+        return kfs[0][1][0], kfs[0][1][1]
+    if u >= kfs[-1][0]:
+        return kfs[-1][1][0], kfs[-1][1][1]
+    for i in range(len(kfs) - 1):
+        t0, v0, e0 = kfs[i]
+        t1, v1, _ = kfs[i + 1]
+        if t0 <= u <= t1:
+            span = max(1e-6, t1 - t0)
+            frac = (u - t0) / span
+            if e0 and e0.startswith("cubicBezier"):
+                parts = e0.split()
+                if len(parts) >= 5:
+                    frac = _eval_bezier_y(float(parts[1]), float(parts[2]), float(parts[3]), float(parts[4]), frac)
+            return v0[0] + (v1[0] - v0[0]) * frac, v0[1] + (v1[1] - v0[1]) * frac
+    return kfs[-1][1][0], kfs[-1][1][1]
+
+
+def auto_orient_to_path(
+    scene_path: Path,
+    out_path: Path,
+    layer_id: int,
+    angle_offset: float = 0.0,
+    samples: int = 24,
+) -> Dict[str, Any]:
+    """Alight Motion v5 Auto-Orient along Motion Path: compute unwrapped tangent `<rotation>` keyframes from `<location>`."""
+    tree = ET.parse(scene_path)
+    root = tree.getroot()
+    _, layer, _ = _find_layer(root, layer_id)
+    if layer is None:
+        raise ValueError(f"Layer id={layer_id} not found.")
+    tr = layer.find("transform")
+    loc = tr.find("location") if tr is not None else None
+    if tr is None or loc is None:
+        raise ValueError(f"Layer id={layer_id} has no <transform>/<location>.")
+    raw_kfs = loc.findall("kf")
+    if len(raw_kfs) < 2:
+        raise ValueError(f"Layer id={layer_id} needs at least 2 <location> keyframes for auto-orient.")
+
+    kfs: List[Tuple[float, List[float], Optional[str]]] = []
+    for k in raw_kfs:
+        vec = _parse_vec(k.attrib.get("v", "0,0,0"))
+        if vec and len(vec) >= 2:
+            kfs.append((float(k.attrib.get("t", 0.0)), vec, k.attrib.get("e")))
+    kfs.sort(key=lambda x: x[0])
+
+    n = max(6, min(120, int(samples)))
+    eps = 1e-3
+    angles: List[Tuple[float, float]] = []
+    prev_ang: Optional[float] = None
+    acc_ang = 0.0
+    for i in range(n + 1):
+        u = i / float(n)
+        u0, u1 = max(0.0, u - eps), min(1.0, u + eps)
+        x0, y0 = _sample_location_at(kfs, u0)
+        x1, y1 = _sample_location_at(kfs, u1)
+        dx, dy = x1 - x0, y1 - y0
+        if math.hypot(dx, dy) < 1e-5:
+            ang = prev_ang if prev_ang is not None else angle_offset
+        else:
+            ang = math.degrees(math.atan2(dy, dx)) + angle_offset
+        if prev_ang is None:
+            acc_ang = ang
+            prev_ang = ang
+        else:
+            diff = ang - prev_ang
+            while diff > 180.0:
+                diff -= 360.0
+            while diff < -180.0:
+                diff += 360.0
+            acc_ang += diff
+            prev_ang = ang
+        angles.append((u, round(acc_ang, 2)))
+
+    old_rot = tr.find("rotation")
+    if old_rot is not None:
+        tr.remove(old_rot)
+    rot_el = ET.SubElement(tr, "rotation")
+    for u, deg in angles:
+        ET.SubElement(rot_el, "kf", {"t": f"{u:.6f}", "v": f"{deg:.2f}"})
+
+    _write_xml(tree, out_path)
+    return {"action": "auto-orient", "layerId": layer_id, "keyframeCount": len(angles), "angleOffset": angle_offset, "output": str(out_path)}
+
+
+def parent_helper_weights(
+    scene_path: Path,
+    out_path: Path,
+    layer_id: int,
+    parent_id: int,
+    pos_weight: float = 1.0,
+    rot_weight: float = 1.0,
+    scale_weight: float = 1.0,
+    delay_sec: float = 0.0,
+) -> Dict[str, Any]:
+    """Alight Motion v5 Parenting Helper: weighted/delayed follow via native `<valueLink>` (Position/Rotation/Scale weight + lag)."""
+    tree = ET.parse(scene_path)
+    root = tree.getroot()
+    _, layer, _ = _find_layer(root, layer_id)
+    if layer is None:
+        raise ValueError(f"Layer id={layer_id} not found.")
+    tr = layer.find("transform")
+    if tr is None:
+        tr = ET.SubElement(layer, "transform")
+
+    linked: List[str] = []
+    if abs(pos_weight) > 1e-4:
+        el = tr.find("location")
+        if el is None:
+            el = ET.SubElement(tr, "location")
+        for c in (0, 1):
+            ET.SubElement(el, "valueLink", {
+                "layer": str(parent_id), "component": str(c), "sourceComponent": str(c),
+                "kind": "transform", "property": "location",
+                "multiply": f"{pos_weight:.4f}", "add": "0.0", "delay": f"{delay_sec:.4f}", "fallback": "0.0",
+            })
+        linked.append("location")
+    if abs(rot_weight) > 1e-4:
+        el = tr.find("rotation")
+        if el is None:
+            el = ET.SubElement(tr, "rotation")
+        ET.SubElement(el, "valueLink", {
+            "layer": str(parent_id), "component": "0", "sourceComponent": "0",
+            "kind": "transform", "property": "rotation",
+            "multiply": f"{rot_weight:.4f}", "add": "0.0", "delay": f"{delay_sec:.4f}", "fallback": "0.0",
+        })
+        linked.append("rotation")
+    if abs(scale_weight) > 1e-4:
+        el = tr.find("scale")
+        if el is None:
+            el = ET.SubElement(tr, "scale")
+        for c in (0, 1):
+            ET.SubElement(el, "valueLink", {
+                "layer": str(parent_id), "component": str(c), "sourceComponent": str(c),
+                "kind": "transform", "property": "scale",
+                "multiply": f"{scale_weight:.4f}", "add": f"{1.0 - scale_weight:.4f}",
+                "delay": f"{delay_sec:.4f}", "fallback": "1.0",
+            })
+        linked.append("scale")
+
+    _write_xml(tree, out_path)
+    return {
+        "action": "parent-weight",
+        "layerId": layer_id,
+        "parentId": parent_id,
+        "linked": linked,
+        "weights": {"pos": pos_weight, "rot": rot_weight, "scale": scale_weight},
+        "delaySec": delay_sec,
+        "output": str(out_path),
+    }
+
+
+# ---------------------------------------------------------------------------
+# 7. Multi-Layer Discovery & Authoring (list, inspect, add, add-fx)
+# ---------------------------------------------------------------------------
+
+def list_layers(scene_path: Path) -> Dict[str, Any]:
+    """List all layers (Layer 1, 2, 3, ...) in Z-order, including nested `<embedScene>` children."""
+    root = ET.parse(scene_path).getroot()
+    items: List[Dict[str, Any]] = []
+
+    def walk(container: ET.Element, depth: int, parent_group_id: Optional[int]) -> None:
+        num = 0
+        for ch in list(container):
+            if ch.tag not in LAYER_TAGS:
+                continue
+            num += 1
+            lid = int(ch.attrib["id"]) if ch.attrib.get("id", "").lstrip("-").isdigit() else 0
+            effs = [ef.attrib.get("id", "") for ef in ch.findall("effect")]
+            media = ch.attrib.get("fillImage") or ch.attrib.get("fillVideo") or ch.attrib.get("src") or ""
+            inner = ch.find("scene") if ch.tag == "embedScene" else None
+            child_cnt = sum(1 for x in list(inner) if x.tag in LAYER_TAGS) if inner is not None else 0
+            items.append({
+                "layerNum": num,
+                "depth": depth,
+                "groupId": parent_group_id,
+                "id": lid,
+                "tag": ch.tag,
+                "label": ch.attrib.get("label", ""),
+                "startMs": int(float(ch.attrib.get("startTime", 0))),
+                "endMs": int(float(ch.attrib.get("endTime", 0))),
+                "parent": int(ch.attrib["parent"]) if ch.attrib.get("parent", "").lstrip("-").isdigit() else None,
+                "blending": ch.attrib.get("blending", "normal"),
+                "hidden": ch.attrib.get("hidden", "").lower() == "true",
+                "threeD": ch.attrib.get("threeD", "").lower() == "true",
+                "media": media or None,
+                "effects": effs,
+                "childCount": child_cnt,
+            })
+            if inner is not None:
+                walk(inner, depth + 1, lid)
+
+    walk(root, 0, None)
+    return {
+        "scene": str(scene_path),
+        "width": int(float(root.attrib.get("width", 1080))),
+        "height": int(float(root.attrib.get("height", 1080))),
+        "fps": float(root.attrib.get("fps", 30)),
+        "totalTimeMs": int(float(root.attrib.get("totalTime", 0))),
+        "layerCount": len(items),
+        "layers": items,
+    }
+
+
+def inspect_layer(scene_path: Path, layer_id: int) -> Dict[str, Any]:
+    """Return full structured details + XML of a single layer by ID."""
+    root = ET.parse(scene_path).getroot()
+    _, layer, idx = _find_layer(root, layer_id)
+    if layer is None:
+        raise ValueError(f"Layer id={layer_id} not found in {scene_path}")
+
+    transform: Dict[str, Any] = {}
+    tr = layer.find("transform")
+    if tr is not None:
+        for ch in list(tr):
+            kfs = ch.findall("kf")
+            if kfs:
+                transform[ch.tag] = {
+                    "loop": ch.attrib.get("loop"),
+                    "keyframes": [{"t": k.attrib.get("t"), "v": k.attrib.get("v"), "e": k.attrib.get("e")} for k in kfs],
+                }
+            else:
+                transform[ch.tag] = {"value": ch.attrib.get("value")}
+
+    effects = []
+    for ef in layer.findall("effect"):
+        params = {}
+        for p in ef.findall("property"):
+            pname = p.attrib.get("name", "")
+            kfs = p.findall("kf")
+            params[pname] = f"{len(kfs)} kf(s)" if kfs else p.attrib.get("value")
+        effects.append({"id": ef.attrib.get("id", ""), "hidden": ef.attrib.get("hidden") == "true", "params": params})
+
+    el_copy = copy.deepcopy(layer)
+    if hasattr(ET, "indent"):
+        ET.indent(el_copy, space="  ")
+    return {
+        "id": layer_id,
+        "zIndex": idx,
+        "tag": layer.tag,
+        "attrib": dict(layer.attrib),
+        "transform": transform,
+        "effects": effects,
+        "xml": ET.tostring(el_copy, encoding="unicode"),
+    }
+
+
+ADD_LAYER_KINDS = ("image", "video", "text", "shape", "null", "camera", "audio", "model", "light")
+
+
+def add_layer(
+    scene_path: Path,
+    out_path: Path,
+    kind: str,
+    label: Optional[str] = None,
+    start_ms: int = 0,
+    end_ms: Optional[int] = None,
+    src: Optional[str] = None,
+    text: Optional[str] = None,
+    shape: str = ".rect",
+    color: str = "#ffffffff",
+    font_path: Optional[str] = None,
+    font_family: Optional[str] = None,
+    font_size: float = 72.0,
+    blending: Optional[str] = None,
+    parent_id: Optional[int] = None,
+    three_d: bool = False,
+    layer_id: Optional[int] = None,
+    insert_index: Optional[int] = None,
+    gain: float = 1.0,
+    fade_in_ms: int = 0,
+    fade_out_ms: int = 0,
+    keep_pitch: bool = True,
+) -> Dict[str, Any]:
+    """Add a new layer (image, video, text, shape, null, camera, audio, model, light) directly into `scene.xml`."""
+    k = kind.strip().lower()
+    if k not in ADD_LAYER_KINDS:
+        raise ValueError(f"Unknown layer kind '{kind}'. Choose: {', '.join(ADD_LAYER_KINDS)}")
+
+    tree = ET.parse(scene_path)
+    root = tree.getroot()
+    used_ids = _all_ids(root)
+    new_id = _next_id(used_ids, layer_id)
+
+    w = float(root.attrib.get("width", 1080))
+    h = float(root.attrib.get("height", 1080))
+    total_ms = int(float(root.attrib.get("totalTime", 5000)))
+    st = max(0, int(start_ms))
+    et = max(st + 1, int(end_ms) if end_ms is not None else max(st + 1000, total_ms))
+    lbl = label or f"{k.capitalize()} {new_id}"
+
+    base_attr: Dict[str, str] = {"id": str(new_id), "label": lbl, "startTime": str(st), "endTime": str(et)}
+    if parent_id:
+        base_attr["parent"] = str(parent_id)
+    if blending and blending != "normal":
+        base_attr["blending"] = blending
+    if three_d:
+        base_attr["threeD"] = "true"
+
+    if k in ("image", "video"):
+        if not src:
+            raise ValueError(f"--kind {k} requires --src <path>")
+        base_attr["fillType"] = "media"
+        base_attr["fillImage" if k == "image" else "fillVideo"] = src
+        base_attr["mediaFillMode"] = "fill"
+        base_attr["s"] = shape or ".rect"
+        el = ET.Element("shape", base_attr)
+        tr = ET.SubElement(el, "transform")
+        ET.SubElement(tr, "location", {"value": f"{w/2:.1f},{h/2:.1f},0.0"})
+        ET.SubElement(el, "property", {"name": "size", "type": "vec2", "value": f"{w/2:.1f},{h/2:.1f}"})
+    elif k == "shape":
+        base_attr["fillType"] = "color"
+        base_attr["s"] = shape if shape.startswith(".") else f".{shape}"
+        el = ET.Element("shape", base_attr)
+        tr = ET.SubElement(el, "transform")
+        ET.SubElement(tr, "location", {"value": f"{w/2:.1f},{h/2:.1f},0.0"})
+        ET.SubElement(el, "fillColor", {"value": color})
+        ET.SubElement(el, "property", {"name": "size", "type": "vec2", "value": f"{min(w, h)*0.22:.1f},{min(w, h)*0.22:.1f}"})
+    elif k == "text":
+        base_attr["fillType"] = "color"
+        base_attr["size"] = f"{font_size:.1f}"
+        base_attr["align"] = "center"
+        base_attr["wrapWidth"] = f"{int(w * 0.85)}"
+        if font_path:
+            base_attr["font"] = f"imported?name={Path(font_path).name}"
+            base_attr["_fontPath"] = font_path
+        if font_family:
+            base_attr["_fontFamily"] = font_family
+        el = ET.Element("text", base_attr)
+        tr = ET.SubElement(el, "transform")
+        ET.SubElement(tr, "location", {"value": f"{w/2:.1f},{h/2:.1f},0.0"})
+        ET.SubElement(el, "fillColor", {"value": color})
+        content = ET.SubElement(el, "content")
+        content.text = text or "TITLE"
+    elif k == "null":
+        el = ET.Element("nullobj", base_attr)
+        tr = ET.SubElement(el, "transform")
+        ET.SubElement(tr, "location", {"value": f"{w/2:.1f},{h/2:.1f},0.0"})
+    elif k == "camera":
+        base_attr["type"] = "perspective"
+        el = ET.Element("camera", base_attr)
+        ET.SubElement(el, "fov", {"value": "45.0"})
+        tr = ET.SubElement(el, "transform")
+        ET.SubElement(tr, "location", {"value": f"{w/2:.1f},{h/2:.1f},-1250.0"})
+        root.attrib["depthOrder"] = "true"
+    elif k == "audio":
+        if not src:
+            raise ValueError("--kind audio requires --src <audio_path>")
+        base_attr["src"] = src
+        if not keep_pitch:
+            base_attr["keepPitch"] = "false"
+        if fade_in_ms > 0:
+            base_attr["fadeIn"] = str(int(fade_in_ms))
+        if fade_out_ms > 0:
+            base_attr["fadeOut"] = str(int(fade_out_ms))
+        el = ET.Element("audio", base_attr)
+        ET.SubElement(el, "gain", {"value": f"{max(0.0, float(gain)):.4f}".rstrip("0").rstrip(".") or "0"})
+    elif k == "model":
+        if not src:
+            raise ValueError("--kind model requires --src <model.glb|model.obj>")
+        base_attr["src"] = src
+        base_attr["pose"] = "skin"
+        el = ET.Element("model", base_attr)
+        tr = ET.SubElement(el, "transform")
+        ET.SubElement(tr, "location", {"value": f"{w/2:.1f},{h/2:.1f},0.0"})
+        ET.SubElement(el, "property", {"name": "size", "type": "float", "value": f"{min(w, h)*0.3:.1f}"})
+    elif k == "light":
+        base_attr["type"] = "directional"
+        el = ET.Element("light", base_attr)
+        tr = ET.SubElement(el, "transform")
+        ET.SubElement(tr, "location", {"value": f"{w*0.75:.1f},{h*0.2:.1f},-900.0"})
+    else:
+        raise ValueError(f"Unsupported layer kind: {k}")
+
+    if insert_index is not None:
+        idx = max(0, min(len(root), int(insert_index)))
+        root.insert(idx, el)
+    else:
+        root.append(el)
+
+    _write_xml(tree, out_path)
+    return {"action": "add", "kind": k, "id": new_id, "label": lbl, "startTime": st, "endTime": et, "output": str(out_path)}
+
+
+def add_effect_to_layer(
+    scene_path: Path,
+    out_path: Path,
+    layer_id: int,
+    effect_query: str,
+    params: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    """Attach any of the 251 AbsentMotion effects (or AM alias) with valid default + overridden params to a layer."""
+    from .effects_db import get_effect_schema
+
+    schema = get_effect_schema(effect_query)
+    if not schema:
+        raise ValueError(f"Effect not found: '{effect_query}'. Search with `amx effects --search <keyword>`.")
+
+    tree = ET.parse(scene_path)
+    root = tree.getroot()
+    _, layer, _ = _find_layer(root, layer_id)
+    if layer is None:
+        raise ValueError(f"Layer id={layer_id} not found in {scene_path}")
+
+    overrides = params or {}
+    ef_el = ET.SubElement(layer, "effect", {"id": schema["absentId"]})
+    applied: Dict[str, str] = {}
+    for p in schema["params"]:
+        pid = p["id"]
+        ptype = p.get("type", "float")
+        val = str(overrides[pid]) if pid in overrides else str(p.get("default", "0"))
+        ET.SubElement(ef_el, "property", {"name": pid, "type": ptype, "value": val})
+        applied[pid] = val
+    for k, v in overrides.items():
+        if k not in applied:
+            ET.SubElement(ef_el, "property", {"name": k, "type": "float", "value": str(v)})
+            applied[k] = str(v)
+
+    _write_xml(tree, out_path)
+    return {
+        "action": "add-fx",
+        "layerId": layer_id,
+        "effectId": schema["absentId"],
+        "effectName": schema["name"],
+        "params": applied,
+        "output": str(out_path),
+    }
+
+
+TRANSFORM_CHANNELS = ("location", "scale", "rotation", "opacity", "pivot", "tilt", "skew")
+LAYER_ATTR_PROPS = (
+    "label", "blending", "src", "fillImage", "fillVideo",
+    "align", "wrapWidth", "_fontPath", "_fontFamily",
+    "speed", "inTime", "outTime", "loop", "keepPitch", "fadeIn", "fadeOut",
+    "mediaFillMode", "s",
+)
+
+AUDIO_FX_DEFAULTS: Dict[str, Dict[str, str]] = {
+    "eq": {"lowFreq": "120", "lowGain": "0", "mid1Freq": "400", "mid1Gain": "0", "mid1Q": "1.0", "mid2Freq": "1500", "mid2Gain": "0", "mid2Q": "1.0", "mid3Freq": "5000", "mid3Gain": "0", "mid3Q": "1.0", "highFreq": "10000", "highGain": "0"},
+    "lowpass": {"freq": "3500", "slope": "12"},
+    "highpass": {"freq": "200", "slope": "12"},
+    "reverb": {"wet": "0.35", "room": "0.6"},
+    "echo": {"time": "250", "feedback": "0.35", "level": "0.35"},
+    "compressor": {"threshold": "-18", "ratio": "4", "attack": "10", "release": "100", "makeup": "2"},
+    "gate": {"threshold": "-45", "attack": "5", "release": "100"},
+    "highpitch": {"amount": "4"},
+    "lowpitch": {"amount": "4"},
+    "voice": {"pitch": "0", "bass": "2", "treble": "2", "muffle": "0", "reverb": "0.15"},
+    "vibrato": {"rate": "5", "depth": "0.35"},
+    "ringmod": {"freq": "100"},
+    "bassboost": {"amount": "8", "freq": "110"},
+}
+
+
+def add_audio_effect_to_layer(
+    scene_path: Path,
+    out_path: Path,
+    layer_id: int,
+    fx_type: str,
+    params: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    """Attach any of the 13 AbsentMotion `<audioEffects><fx type=\"...\"/>` DSP effects to an `<audio>` layer."""
+    key = fx_type.strip().lower()
+    if key not in AUDIO_FX_DEFAULTS:
+        raise ValueError(f"Unknown audio effect '{fx_type}'. Available: {', '.join(AUDIO_FX_DEFAULTS.keys())}")
+    tree = ET.parse(scene_path)
+    root = tree.getroot()
+    _, layer, _ = _find_layer(root, layer_id)
+    if layer is None:
+        raise ValueError(f"Layer id={layer_id} not found in {scene_path}")
+    if layer.tag != "audio":
+        raise ValueError(f"Layer id={layer_id} is <{layer.tag}>, expected <audio> for add-audio-fx.")
+
+    rack = layer.find("audioEffects")
+    if rack is None:
+        rack = ET.SubElement(layer, "audioEffects")
+
+    attrs = {"type": key}
+    attrs.update(AUDIO_FX_DEFAULTS[key])
+    for k, v in (params or {}).items():
+        attrs[str(k)] = str(v)
+    ET.SubElement(rack, "fx", attrs)
+
+    _write_xml(tree, out_path)
+    return {
+        "action": "add-audio-fx",
+        "layerId": layer_id,
+        "fxType": key,
+        "params": {k: v for k, v in attrs.items() if k != "type"},
+        "output": str(out_path),
+    }
+
+
+def _bezier_expr(vals: List[float]) -> str:
+    return f"cubicBezier {vals[0]} {vals[1]} {vals[2]} {vals[3]}"
+
+
+def _resolve_easing_value(easing: Optional[str], t: float) -> Optional[str]:
+    if not easing:
+        return None
+    raw = easing.strip()
+    if not raw:
+        return None
+    low = raw.lower()
+    if ":" in low:
+        pname, phase = low.split(":", 1)
+        if pname in KEYFLOW_PRESETS and phase in ("arrive", "depart"):
+            return _bezier_expr(compute_keyflow_mirror(*KEYFLOW_PRESETS[pname])[phase])
+    if low in KEYFLOW_PRESETS:
+        phase = "arrive" if t < 0.5 else "depart"
+        return _bezier_expr(compute_keyflow_mirror(*KEYFLOW_PRESETS[low])[phase])
+    return raw
+
+
+def _find_effect_element(layer: ET.Element, effect_id: str) -> Optional[ET.Element]:
+    q = effect_id.strip().lower()
+    if not q:
+        return None
+    effects = layer.findall("effect")
+    for ef in effects:
+        eid = ef.attrib.get("id", "").lower()
+        if eid == q or eid.endswith("." + q):
+            return ef
+    try:
+        from .effects_db import get_effect_schema
+        schema = get_effect_schema(effect_id)
+        if schema:
+            target_id = schema["absentId"].lower()
+            for ef in effects:
+                if ef.attrib.get("id", "").lower() == target_id:
+                    return ef
+    except Exception:
+        pass
+    for ef in effects:
+        if q in ef.attrib.get("id", "").lower():
+            return ef
+    return None
+
+
+def _guess_prop_type(value: str, prop: str) -> str:
+    s = value.strip()
+    if s.startswith("#") and len(s) in (7, 9):
+        return "color"
+    if s.lower() in ("true", "false"):
+        return "bool"
+    if "," in s:
+        n = len([x for x in s.split(",") if x.strip()])
+        return "vec3" if n >= 3 else "vec2"
+    if prop in ("color", "fillColor", "tint"):
+        return "color"
+    return "float"
+
+
+def _resolve_or_create_prop_el(
+    layer: ET.Element,
+    prop: str,
+    value_hint: str,
+    effect_id: Optional[str] = None,
+    prop_type: Optional[str] = None,
+) -> Tuple[ET.Element, str]:
+    p = prop.strip()
+    if effect_id:
+        ef = _find_effect_element(layer, effect_id)
+        if ef is None:
+            raise ValueError(f"Effect '{effect_id}' not found on layer id={layer.attrib.get('id')}.")
+        for el in ef.findall("property"):
+            if el.attrib.get("name") == p:
+                return el, f"effect:{ef.attrib.get('id')}.{p}"
+        ptype = prop_type or _guess_prop_type(value_hint, p)
+        el = ET.SubElement(ef, "property", {"name": p, "type": ptype})
+        return el, f"effect:{ef.attrib.get('id')}.{p}"
+
+    if p in TRANSFORM_CHANNELS:
+        tr = layer.find("transform")
+        if tr is None:
+            tr = ET.SubElement(layer, "transform")
+        ch = tr.find(p)
+        if ch is None:
+            ch = ET.SubElement(tr, p)
+        return ch, f"transform.{p}"
+
+    if p in ("fillColor", "color"):
+        fc = layer.find("fillColor")
+        if fc is None:
+            fc = ET.SubElement(layer, "fillColor")
+        return fc, "fillColor"
+
+    if p in ("fov", "gain"):
+        sub = layer.find(p)
+        if sub is None:
+            sub = ET.SubElement(layer, p)
+        return sub, p
+
+    for el in layer.findall("property"):
+        if el.attrib.get("name") == p:
+            return el, f"property.{p}"
+
+    for ef in layer.findall("effect"):
+        for el in ef.findall("property"):
+            if el.attrib.get("name") == p:
+                return el, f"effect:{ef.attrib.get('id')}.{p}"
+
+    ptype = prop_type or _guess_prop_type(value_hint, p)
+    el = ET.SubElement(layer, "property", {"name": p, "type": ptype})
+    return el, f"property.{p}"
+
+
+def set_layer_property(
+    scene_path: Path,
+    out_path: Path,
+    layer_id: int,
+    prop: str,
+    value: str,
+    effect_id: Optional[str] = None,
+    prop_type: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Set a static property on an existing layer: transform channel, text content, fillColor, attribute, or effect param."""
+    tree = ET.parse(scene_path)
+    root = tree.getroot()
+    _, layer, _ = _find_layer(root, layer_id)
+    if layer is None:
+        raise ValueError(f"Layer id={layer_id} not found in {scene_path}")
+
+    p = prop.strip()
+    val = str(value)
+
+    if not effect_id and p in ("text", "content"):
+        c = layer.find("content")
+        if c is None:
+            c = ET.SubElement(layer, "content")
+        c.text = val
+        target_desc = "content"
+    elif not effect_id and (p in LAYER_ATTR_PROPS or (p == "size" and layer.tag == "text")):
+        layer.attrib[p] = val
+        target_desc = f"attr.{p}"
+    else:
+        el, target_desc = _resolve_or_create_prop_el(layer, p, val, effect_id=effect_id, prop_type=prop_type)
+        for kf in list(el.findall("kf")):
+            el.remove(kf)
+        el.attrib["value"] = val
+
+    _write_xml(tree, out_path)
+    return {
+        "action": "set",
+        "layerId": layer_id,
+        "target": target_desc,
+        "value": val,
+        "output": str(out_path),
+    }
+
+
+def set_layer_keyframe(
+    scene_path: Path,
+    out_path: Path,
+    layer_id: int,
+    prop: str,
+    t: float,
+    value: str,
+    easing: Optional[str] = None,
+    effect_id: Optional[str] = None,
+    prop_type: Optional[str] = None,
+    clear: bool = False,
+) -> Dict[str, Any]:
+    """Add or update a sorted `<kf t=\"...\" v=\"...\" [e=\"...\"]/>` on any layer transform or effect property."""
+    tree = ET.parse(scene_path)
+    root = tree.getroot()
+    _, layer, _ = _find_layer(root, layer_id)
+    if layer is None:
+        raise ValueError(f"Layer id={layer_id} not found in {scene_path}")
+
+    tn = max(0.0, min(1.0, float(t)))
+    val = str(value)
+    ease_str = _resolve_easing_value(easing, tn)
+
+    el, target_desc = _resolve_or_create_prop_el(layer, prop, val, effect_id=effect_id, prop_type=prop_type)
+    el.attrib.pop("value", None)
+
+    if clear:
+        for old_kf in list(el.findall("kf")):
+            el.remove(old_kf)
+
+    existing_kfs = list(el.findall("kf"))
+    non_kfs = [ch for ch in list(el) if ch.tag != "kf"]
+    matched = None
+    for kf in existing_kfs:
+        try:
+            kt = float(kf.attrib.get("t", -1.0))
+        except ValueError:
+            kt = -1.0
+        if abs(kt - tn) < 1e-4:
+            matched = kf
+            break
+
+    if matched is not None:
+        matched.attrib["t"] = f"{tn:.6f}"
+        matched.attrib["v"] = val
+        if ease_str:
+            matched.attrib["e"] = ease_str
+        elif easing is not None and easing.strip() == "":
+            matched.attrib.pop("e", None)
+    else:
+        attr: Dict[str, str] = {"t": f"{tn:.6f}", "v": val}
+        if ease_str:
+            attr["e"] = ease_str
+        existing_kfs.append(ET.Element("kf", attr))
+
+    existing_kfs.sort(key=lambda k: float(k.attrib.get("t", 0.0)))
+    el[:] = existing_kfs + non_kfs
+
+    _write_xml(tree, out_path)
+    return {
+        "action": "set-kf",
+        "layerId": layer_id,
+        "target": target_desc,
+        "t": round(tn, 6),
+        "value": val,
+        "easing": ease_str,
+        "keyframeCount": len(existing_kfs),
+        "output": str(out_path),
+    }
+
+
+CREATE_RES_PRESETS: Dict[str, Tuple[int, int]] = {
+    "720p": (1280, 720),
+    "1080p": (1920, 1080),
+    "1440p": (2560, 1440),
+    "4k": (3840, 2160),
+    "square-720": (720, 720),
+    "square": (1080, 1080),
+    "square-1080": (1080, 1080),
+    "square-1440": (1440, 1440),
+    "vertical": (1080, 1920),
+    "tiktok": (1080, 1920),
+    "reels": (1080, 1920),
+    "shorts": (1080, 1920),
+    "vertical-4k": (2160, 3840),
+    "4:3": (1440, 1080),
+    "4:5": (1080, 1350),
+}
+
+
+def _natural_sort_key(p: Path) -> List[Any]:
+    import re
+    return [int(tok) if tok.isdigit() else tok.lower() for tok in re.split(r"(\d+)", p.name)]
+
+
+def create_project(
+    target: Path,
+    title: Optional[str] = None,
+    res: Optional[str] = None,
+    width: int = 1080,
+    height: int = 1080,
+    fps: int = 30,
+    dur_sec: float = 10.0,
+    bg_color: str = "#ff141210",
+    camera3d: bool = False,
+    null_rig: bool = True,
+    audio: Optional[str] = None,
+    media: Optional[List[str]] = None,
+    media_dir: Optional[Path] = None,
+    text: Optional[str] = None,
+    beats_ms: Optional[List[float]] = None,
+) -> Dict[str, Any]:
+    """Create a complete project folder (`<dir>/scene.xml` + `assets/`) or `.xml` file with optional starter media/audio/text layers.
+
+    If `media_dir` is given, automatically imports ALL image/video/audio assets in natural sorted order
+    (e.g. `foto1.png`, `foto2.png`, `foto3.png`, `foto4.png`, `audio.mp3`).
+    """
+    from .editing_tools import VIDEO_EXTS, generate_scene_xml
+    from .media_tools import IMAGE_EXTS
+
+    AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus"}
+
+    if res:
+        rk = res.strip().lower()
+        if rk not in CREATE_RES_PRESETS:
+            raise ValueError(f"Unknown --res '{res}'. Available: {', '.join(CREATE_RES_PRESETS.keys())}")
+        width, height = CREATE_RES_PRESETS[rk]
+
+    t_path = Path(target)
+    if t_path.suffix.lower() == ".xml":
+        scene_xml = t_path
+        project_dir = t_path.parent
+        assets_dir: Optional[Path] = None
+        proj_title = title or t_path.stem
+    else:
+        project_dir = t_path
+        assets_dir = t_path / "assets"
+        assets_dir.mkdir(parents=True, exist_ok=True)
+        scene_xml = t_path / "scene.xml"
+        proj_title = title or t_path.name
+
+    media_list = list(media or [])
+    audio_list: List[str] = [audio] if audio else []
+    if media_dir:
+        mdir = Path(media_dir)
+        if not mdir.is_dir():
+            raise FileNotFoundError(f"Media directory not found: {mdir}")
+        for fp in sorted(mdir.iterdir(), key=_natural_sort_key):
+            if not fp.is_file():
+                continue
+            ext = fp.suffix.lower()
+            if ext in IMAGE_EXTS or ext in VIDEO_EXTS:
+                media_list.append(str(fp))
+            elif ext in AUDIO_EXTS:
+                audio_list.append(str(fp))
+
+    generate_scene_xml(
+        scene_xml,
+        title=proj_title,
+        width=width,
+        height=height,
+        fps=fps,
+        dur_sec=dur_sec,
+        bg_color=bg_color,
+        camera3d=camera3d,
+        null_rig=null_rig,
+        beats_ms=beats_ms,
+    )
+
+    total_ms = max(100, int(round(dur_sec * 1000)))
+    layers_added: List[Dict[str, Any]] = []
+
+    if media_list:
+        n = len(media_list)
+        seg_ms = max(100, total_ms // n)
+        for idx, mpath in enumerate(media_list):
+            ext = Path(mpath).suffix.lower()
+            kind = "video" if ext in VIDEO_EXTS else "image"
+            st = idx * seg_ms
+            et = total_ms if idx == n - 1 else (idx + 1) * seg_ms
+            res_l = add_layer(
+                scene_xml, scene_xml, kind=kind, label=Path(mpath).stem or f"Clip {idx + 1}",
+                start_ms=st, end_ms=et, src=mpath,
+            )
+            layers_added.append({"id": res_l["id"], "kind": kind, "src": mpath, "startMs": st, "endMs": et})
+
+    if text:
+        res_t = add_layer(
+            scene_xml, scene_xml, kind="text", label="Title",
+            start_ms=0, end_ms=total_ms, text=text,
+        )
+        layers_added.append({"id": res_t["id"], "kind": "text", "text": text, "startMs": 0, "endMs": total_ms})
+
+    for a_idx, apath in enumerate(audio_list, 1):
+        res_a = add_layer(
+            scene_xml, scene_xml, kind="audio", label=Path(apath).stem or f"Audio {a_idx}",
+            start_ms=0, end_ms=total_ms, src=apath,
+        )
+        layers_added.append({"id": res_a["id"], "kind": "audio", "src": apath, "startMs": 0, "endMs": total_ms})
+
+    return {
+        "projectDir": str(project_dir),
+        "sceneXml": str(scene_xml),
+        "assetsDir": str(assets_dir) if assets_dir else None,
+        "title": proj_title,
+        "width": width,
+        "height": height,
+        "fps": fps,
+        "durSec": dur_sec,
+        "camera3d": camera3d,
+        "layersAdded": layers_added,
+    }
