@@ -193,8 +193,10 @@ def cmd_effects(args: argparse.Namespace) -> int:
         else:
             print(f"=== {schema['name']} ({schema['absentId']}) ===")
             print(f"Category : {schema['category']} | Native: {schema['native']} | SkSL: {schema['hasSksl']}")
-            if schema["alightIds"]:
-                print(f"AM IDs   : {', '.join(schema['alightIds'])}")
+            if schema.get("aliases"):
+                print(f"Aliases  : {', '.join(str(a) for a in schema['aliases'])}")
+            if schema.get("migratedFromAlightMotion"):
+                print(f"AM ID    : {schema['migratedFromAlightMotion']}")
             print("Parameters:")
             for p in schema["params"]:
                 rng = ""
