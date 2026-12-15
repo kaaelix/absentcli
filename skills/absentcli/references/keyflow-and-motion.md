@@ -35,8 +35,8 @@ Attach `loop` and optional `loopPause` (normalized pause fraction) to any `<tran
 
 ```xml
 <scale loop="pingpong" loopPause="0.05">
-  <kf t="0.0" v="1.0,1.0" e="cubicBezier 0.68 0.0 1.0 0.49"/>
-  <kf t="1.0" v="1.15,1.15"/>
+  <kf t="0.0" v="1.0,1.0"/>
+  <kf t="1.0" v="1.15,1.15" e="cubicBezier 0.68 0.0 1.0 0.49"/>
 </scale>
 ```
 

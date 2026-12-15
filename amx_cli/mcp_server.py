@@ -1131,7 +1131,7 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "amx_batch_layer_ops",
-        "description": "Execute many declarative layer/group/caption/rig/keyflow XML operations in ONE validated call (supports all 23 layer ops + 'group'/'ungroup' + 'set-kfs' + 'dual-phase' + 'add-captions' bulk kinetic typography + 'add-rig', plus 'save_as' variables and '$prev'/'$<var>' references). Prefer this over ad-hoc Python XML builders.",
+        "description": "Execute many declarative layer/group/svg/caption/rig/keyflow XML operations in memory with 1 atomic write (supports all 23 layer ops + 'add-svg'/'add-path' + 'style' + 'group'/'ungroup' + 'set-kfs' + 'dual-phase' + 'add-captions' + 'add-rig', full styling: stroke_color/width, border_color/width, corner_radius, gradient, shadow, plus 'save_as' variables including dotted rig sub-IDs like '$rig.cam', '$rig.root', '$rig.last', '$vel.beat0' and '$prev').",
         "inputSchema": {
             "type": "object",
             "properties": {

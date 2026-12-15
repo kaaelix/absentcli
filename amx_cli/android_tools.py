@@ -409,9 +409,9 @@ def generate_beat_link_xml(
         if t_pre > events[-1][0] + 1e-4:
             events.append((t_pre, base, None))
         if t_pk > events[-1][0] + 1e-4:
-            events.append((t_pk, peak, decay_e))
+            events.append((t_pk, peak, None))
         if t_dec > events[-1][0] + 1e-4:
-            events.append((t_dec, base, None))
+            events.append((t_dec, base, decay_e))
     if events[-1][0] < 0.999:
         events.append((1.0, base, None))
 

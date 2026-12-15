@@ -134,9 +134,9 @@ Active `<light>` layers illuminate `<model>` meshes and native 3D piece effects 
 
   <!-- Optional skeletal bone rotation (degrees, animatable) -->
   <property name="bone.3.x" type="float">
-    <kf t="0.0" v="0.0" e="cubicBezier 0.68 0.0 1.0 0.49"/>
-    <kf t="0.5" v="-25.0" e="cubicBezier 0.0 0.51 0.32 1.0"/>
-    <kf t="1.0" v="0.0"/>
+    <kf t="0.0" v="0.0"/>
+    <kf t="0.5" v="-25.0" e="cubicBezier 0.68 0.0 1.0 0.49"/>
+    <kf t="1.0" v="0.0" e="cubicBezier 0.0 0.51 0.32 1.0"/>
   </property>
 
   <!-- Optional secondary spring dynamics on rigged bones -->

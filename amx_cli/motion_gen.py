@@ -249,6 +249,8 @@ def build_camera3d_rig(
         ])
     lines.append("</nullobj>")
     cur_parent = sid
+    root_null_id = sid
+    move_null_ids: List[int] = []
 
     # 2. Additive Chained Camera Move Nulls (1 Null per segment, easing on destination kf[1])
     sx_canvas = width / 1080.0
@@ -262,6 +264,7 @@ def build_camera3d_rig(
         et = max(st + 100, int(round(t1 * total_ms)))
         nid = next_id
         next_id += 1
+        move_null_ids.append(nid)
         p_attr = f' parent="{cur_parent}"' if cur_parent is not None else ""
         dx, dy, dz = x1 - x0, y1 - y0, z1 - z0
         dr, dp, dyw = r1 - r0, p1 - p0, yw1 - yw0
@@ -334,6 +337,9 @@ def build_camera3d_rig(
         "type": "camera3d",
         "nullCount": cam_id - base_id,
         "cameraId": cam_id,
+        "rootNullId": root_null_id,
+        "lastNullId": cur_parent,
+        "moveNullIds": move_null_ids,
         "shakeMode": smode,
         "hasFovAnimation": any(abs(fv - fov_pts[0][1]) > 0.05 for _, fv in fov_pts),
         "hasRackFocus": bool(rack_focus and len(rack_focus) >= 2),

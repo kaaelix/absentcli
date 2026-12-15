@@ -18,8 +18,8 @@ Animates each letter (`unit="0"`), word (`unit="1"`), or line (`unit="2"`) indep
   <effect id="absent.texttransform">
     <property name="version" type="choice" value="1"/>
     <property name="start" type="float">
-      <kf t="0.00" v="0.0" e="cubicBezier 0.0 0.58 0.31 1.0"/>
-      <kf t="0.45" v="1.0"/>
+      <kf t="0.00" v="0.0"/>
+      <kf t="0.45" v="1.0" e="cubicBezier 0.0 0.58 0.31 1.0"/>
       <kf t="1.00" v="1.0"/>
     </property>
     <property name="end" type="float" value="1.0"/>

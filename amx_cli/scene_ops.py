@@ -60,11 +60,35 @@ def _find_layer(root: ET.Element, layer_id: int) -> Tuple[Optional[ET.Element], 
     return None, None, -1
 
 
-def _write_xml(tree: ET.ElementTree, out_path: Path) -> None:
+_BATCH_TREE_CTX: Optional[ET.ElementTree] = None
+
+
+def _load_tree(scene_path: Path) -> ET.ElementTree:
+    if _BATCH_TREE_CTX is not None:
+        return _BATCH_TREE_CTX
+    return ET.parse(scene_path)
+
+
+def _write_xml(tree: ET.ElementTree, out_path: Path, force: bool = False) -> None:
+    if _BATCH_TREE_CTX is not None and not force:
+        return
+    import os
+    import tempfile
+
     out_path.parent.mkdir(parents=True, exist_ok=True)
     if hasattr(ET, "indent"):
         ET.indent(tree, space="  ")
-    tree.write(out_path, encoding="utf-8", xml_declaration=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".amx_tmp_", suffix=".xml", dir=str(out_path.parent))
+    try:
+        os.close(fd)
+        tree.write(tmp_name, encoding="utf-8", xml_declaration=True)
+        os.replace(tmp_name, out_path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
 
 # ---------------------------------------------------------------------------
@@ -91,7 +115,7 @@ def group_layers(
     if not layer_ids:
         raise ValueError("Provide at least one layer ID to group.")
 
-    tree = ET.parse(scene_path)
+    tree = _load_tree(scene_path)
     root = tree.getroot()
     used_ids = _all_ids(root)
     wanted = {str(i) for i in layer_ids}
@@ -192,7 +216,7 @@ def ungroup_layer(
     clear_mask_blend: bool = True,
 ) -> Dict[str, Any]:
     """Ungroup an `<embedScene>` back into its parent scene, restoring absolute layer timing."""
-    tree = ET.parse(scene_path)
+    tree = _load_tree(scene_path)
     root = tree.getroot()
     parent, grp, idx = _find_layer(root, group_id)
     if parent is None or grp is None or grp.tag != "embedScene":
@@ -320,7 +344,7 @@ def split_layer(
     at_ms: int,
 ) -> Dict[str, Any]:
     """Split a layer at `at_ms` into two layers with exact keyframe re-normalization & `inTime` advance."""
-    tree = ET.parse(scene_path)
+    tree = _load_tree(scene_path)
     root = tree.getroot()
     used_ids = _all_ids(root)
     parent, layer, idx = _find_layer(root, layer_id)
@@ -375,7 +399,7 @@ def duplicate_layer(
     label: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Deep-duplicate a layer (assigning fresh IDs recursively) with optional time shift."""
-    tree = ET.parse(scene_path)
+    tree = _load_tree(scene_path)
     root = tree.getroot()
     used_ids = _all_ids(root)
     parent, layer, idx = _find_layer(root, layer_id)
@@ -408,7 +432,7 @@ def copy_effects(
     replace: bool = False,
 ) -> Dict[str, Any]:
     """Copy all `<effect>` nodes from `from_id` onto each layer in `to_ids`."""
-    tree = ET.parse(scene_path)
+    tree = _load_tree(scene_path)
     root = tree.getroot()
     _, src, _ = _find_layer(root, from_id)
     if src is None:
@@ -448,7 +472,7 @@ def set_layer_parent(
     clipping_mask: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """Set/clear `parent` (pass 0 to unparent) and/or `clippingMask` on target layers."""
-    tree = ET.parse(scene_path)
+    tree = _load_tree(scene_path)
     root = tree.getroot()
     changed: List[int] = []
     for lid in layer_ids:
@@ -488,7 +512,7 @@ def set_keyframe_loop(
     """Set native AbsentMotion keyframe loop (`repeat`, `pingpong`, or `off`) + `loopPause` (mirrors CycleLoop.kt)."""
     if mode not in ("repeat", "pingpong", "off"):
         raise ValueError(f"Unknown loop mode '{mode}' (expected repeat | pingpong | off)")
-    tree = ET.parse(scene_path)
+    tree = _load_tree(scene_path)
     root = tree.getroot()
     _, layer, _ = _find_layer(root, layer_id)
     if layer is None:
@@ -552,7 +576,7 @@ def apply_motion_preset(
     if p not in MOTION_PRESETS:
         raise ValueError(f"Unknown motion preset '{preset}'. Available: {', '.join(MOTION_PRESETS)}")
 
-    tree = ET.parse(scene_path)
+    tree = _load_tree(scene_path)
     root = tree.getroot()
     _, layer, _ = _find_layer(root, layer_id)
     if layer is None:
@@ -630,7 +654,7 @@ def apply_motion_preset(
 
 def flip_layer(scene_path: Path, out_path: Path, layer_id: int, axis: str = "h") -> Dict[str, Any]:
     """Flip layer horizontally (`h`) or vertically (`v`) by negating scale X or Y."""
-    tree = ET.parse(scene_path)
+    tree = _load_tree(scene_path)
     root = tree.getroot()
     _, layer, _ = _find_layer(root, layer_id)
     if layer is None:
@@ -664,7 +688,7 @@ def fit_layer_to_canvas(scene_path: Path, out_path: Path, layer_id: int, mode: s
     """Fit, fill, or stretch layer to canvas center & dimensions."""
     if mode not in ("fit", "fill", "stretch"):
         raise ValueError("fit mode must be fit | fill | stretch")
-    tree = ET.parse(scene_path)
+    tree = _load_tree(scene_path)
     root = tree.getroot()
     _, layer, _ = _find_layer(root, layer_id)
     if layer is None:
@@ -697,7 +721,7 @@ def crop_layer(scene_path: Path, out_path: Path, layer_id: int, crop: Tuple[floa
     t = max(0.0, min(0.99, t))
     r = max(l + 0.01, min(1.0, r))
     b = max(t + 0.01, min(1.0, b))
-    tree = ET.parse(scene_path)
+    tree = _load_tree(scene_path)
     root = tree.getroot()
     _, layer, _ = _find_layer(root, layer_id)
     if layer is None:
@@ -715,7 +739,7 @@ def trim_layer_time(
     end_ms: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Adjust a layer's `startTime` and/or `endTime` in scene XML."""
-    tree = ET.parse(scene_path)
+    tree = _load_tree(scene_path)
     root = tree.getroot()
     _, layer, _ = _find_layer(root, layer_id)
     if layer is None:
@@ -736,7 +760,7 @@ def trim_layer_time(
 
 def copy_layer_style(scene_path: Path, out_path: Path, from_id: int, to_ids: List[int]) -> Dict[str, Any]:
     """Copy fillColor, gradient, path-stroke, border/shadow edges, and blending mode between layers."""
-    tree = ET.parse(scene_path)
+    tree = _load_tree(scene_path)
     root = tree.getroot()
     _, src, _ = _find_layer(root, from_id)
     if src is None:
@@ -760,7 +784,7 @@ def copy_layer_style(scene_path: Path, out_path: Path, from_id: int, to_ids: Lis
 
 def reorder_layer(scene_path: Path, out_path: Path, layer_id: int, position: str) -> Dict[str, Any]:
     """Change layer Z-order (`up`, `down`, `top`, `bottom`, or integer index)."""
-    tree = ET.parse(scene_path)
+    tree = _load_tree(scene_path)
     root = tree.getroot()
     parent, layer, idx = _find_layer(root, layer_id)
     if parent is None or layer is None:
@@ -794,7 +818,7 @@ def update_layer_flags(
     reset_transform: bool = False,
 ) -> Dict[str, Any]:
     """Toggle `threeD`, `hidden`, reset `<transform>`, or delete a layer."""
-    tree = ET.parse(scene_path)
+    tree = _load_tree(scene_path)
     root = tree.getroot()
     parent, layer, idx = _find_layer(root, layer_id)
     if parent is None or layer is None:
@@ -834,7 +858,7 @@ ELEMENTS_DIR = Path.home() / ".cache" / "amx" / "elements"
 
 def save_element(scene_path: Path, layer_id: int, name: str, store_dir: Optional[Path] = None) -> Dict[str, Any]:
     """Save a layer or `<embedScene>` group into the reusable Elements library."""
-    tree = ET.parse(scene_path)
+    tree = _load_tree(scene_path)
     root = tree.getroot()
     _, layer, _ = _find_layer(root, layer_id)
     if layer is None:
@@ -875,7 +899,7 @@ def insert_element(
     src_fp = edir / f"{name}.xml"
     if not src_fp.is_file():
         raise FileNotFoundError(f"Saved element '{name}' not found in {edir}")
-    tree = ET.parse(scene_path)
+    tree = _load_tree(scene_path)
     root = tree.getroot()
     used_ids = _all_ids(root)
     elem = copy.deepcopy(ET.parse(src_fp).getroot())
@@ -945,7 +969,7 @@ def auto_orient_to_path(
     samples: int = 24,
 ) -> Dict[str, Any]:
     """Alight Motion v5 Auto-Orient along Motion Path: compute unwrapped tangent `<rotation>` keyframes from `<location>`."""
-    tree = ET.parse(scene_path)
+    tree = _load_tree(scene_path)
     root = tree.getroot()
     _, layer, _ = _find_layer(root, layer_id)
     if layer is None:
@@ -1015,7 +1039,7 @@ def parent_helper_weights(
     delay_sec: float = 0.0,
 ) -> Dict[str, Any]:
     """Alight Motion v5 Parenting Helper: weighted/delayed follow via native `<valueLink>` (Position/Rotation/Scale weight + lag)."""
-    tree = ET.parse(scene_path)
+    tree = _load_tree(scene_path)
     root = tree.getroot()
     _, layer, _ = _find_layer(root, layer_id)
     if layer is None:
@@ -1198,7 +1222,7 @@ def add_layer(
     if k not in ADD_LAYER_KINDS:
         raise ValueError(f"Unknown layer kind '{kind}'. Choose: {', '.join(ADD_LAYER_KINDS)}")
 
-    tree = ET.parse(scene_path)
+    tree = _load_tree(scene_path)
     root = tree.getroot()
     used_ids = _all_ids(root)
     new_id = _next_id(used_ids, layer_id)
@@ -1317,7 +1341,7 @@ def add_effect_to_layer(
     if not schema:
         raise ValueError(f"Effect not found: '{effect_query}'. Search with `amx effects --search <keyword>`.")
 
-    tree = ET.parse(scene_path)
+    tree = _load_tree(scene_path)
     root = tree.getroot()
     _, layer, _ = _find_layer(root, layer_id)
     if layer is None:
@@ -1384,7 +1408,7 @@ def add_audio_effect_to_layer(
     key = fx_type.strip().lower()
     if key not in AUDIO_FX_DEFAULTS:
         raise ValueError(f"Unknown audio effect '{fx_type}'. Available: {', '.join(AUDIO_FX_DEFAULTS.keys())}")
-    tree = ET.parse(scene_path)
+    tree = _load_tree(scene_path)
     root = tree.getroot()
     _, layer, _ = _find_layer(root, layer_id)
     if layer is None:
@@ -1536,7 +1560,7 @@ def set_layer_property(
     prop_type: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Set a static property on an existing layer: transform channel, text content, fillColor, attribute, or effect param."""
-    tree = ET.parse(scene_path)
+    tree = _load_tree(scene_path)
     root = tree.getroot()
     _, layer, _ = _find_layer(root, layer_id)
     if layer is None:
@@ -1583,7 +1607,7 @@ def set_layer_keyframe(
     clear: bool = False,
 ) -> Dict[str, Any]:
     """Add or update a sorted `<kf t=\"...\" v=\"...\" [e=\"...\"]/>` on any layer transform or effect property."""
-    tree = ET.parse(scene_path)
+    tree = _load_tree(scene_path)
     root = tree.getroot()
     _, layer, _ = _find_layer(root, layer_id)
     if layer is None:
@@ -1811,7 +1835,7 @@ def _add_captions_bulk(scene_path: Path, out_path: Path, op: Dict[str, Any]) -> 
     if not items:
         raise ValueError("add-captions requires non-empty 'items' or 'lyrics_file'.")
 
-    tree = ET.parse(scene_path)
+    tree = _load_tree(scene_path)
     root = tree.getroot()
     used = _all_ids(root)
     w = float(root.attrib.get("width", "1080"))
@@ -1915,7 +1939,8 @@ def _add_captions_bulk(scene_path: Path, out_path: Path, op: Dict[str, Any]) -> 
             c_el.text = text_val
             ET.SubElement(t_el, "fillColor", {"value": str(item.get("outline_color", def_outline_color)) if is_outline else color})
             if is_outline:
-                ps = ET.SubElement(t_el, "path-stroke", {"color": str(item.get("outline_color", def_outline_color))})
+                ps = ET.SubElement(t_el, "path-stroke", {"enabled": "true", "direction": "centered", "cap": "round", "join": "round"})
+                ET.SubElement(ps, "color", {"value": str(item.get("outline_color", def_outline_color))})
                 ET.SubElement(ps, "size", {"value": f"{float(item.get('outline_width', def_outline_width)):.1f}"})
             tr = ET.SubElement(t_el, "transform")
             ET.SubElement(tr, "location", {"value": f"{lx:.2f},{ly:.2f},{lz:.2f}"})
@@ -2004,15 +2029,233 @@ def _add_captions_bulk(scene_path: Path, out_path: Path, op: Dict[str, Any]) -> 
     }
 
 
+def _apply_layer_styles(layer: ET.Element, op: Dict[str, Any]) -> List[str]:
+    """Apply full AbsentMotion layer styles (corner_radius, fill_type, gradient, path-stroke, border, shadow) matching styles.cpp."""
+    applied: List[str] = []
+
+    if op.get("corner_radius") is not None:
+        cr = float(op["corner_radius"])
+        if layer.tag == "shape" and layer.attrib.get("s", ".rect") == ".rect":
+            layer.attrib["s"] = ".roundrect"
+        cr_el = None
+        for p in layer.findall("property"):
+            if p.attrib.get("name") == "cornerRadius":
+                cr_el = p
+                break
+        if cr_el is None:
+            cr_el = ET.SubElement(layer, "property", {"name": "cornerRadius", "type": "float"})
+        cr_el.attrib["value"] = f"{cr:.2f}"
+        applied.append("cornerRadius")
+
+    if op.get("fill_type") is not None:
+        layer.attrib["fillType"] = str(op["fill_type"])
+        applied.append("fillType")
+
+    if op.get("fill_color") is not None:
+        if layer.attrib.get("fillType") in (None, "", "none"):
+            layer.attrib["fillType"] = "color"
+        fc = layer.find("fillColor")
+        if fc is None:
+            fc = ET.SubElement(layer, "fillColor")
+        fc.attrib["value"] = str(op["fill_color"])
+        applied.append("fillColor")
+
+    grad = op.get("gradient")
+    if isinstance(grad, dict):
+        layer.attrib["fillType"] = "gradient"
+        old_fc = layer.find("fillColor")
+        if old_fc is not None:
+            layer.remove(old_fc)
+        old_g = layer.find("gradient")
+        if old_g is not None:
+            layer.remove(old_g)
+        ET.SubElement(
+            layer,
+            "gradient",
+            {
+                "type": str(grad.get("type", "linear")),
+                "startColor": str(grad.get("start_color", grad.get("startColor", "#ffff2e88"))),
+                "endColor": str(grad.get("end_color", grad.get("endColor", "#ff140424"))),
+                "start": str(grad.get("start", grad.get("start_pt", "0.0,0.0"))),
+                "end": str(grad.get("end", grad.get("end_pt", "1.0,1.0"))),
+            },
+        )
+        applied.append("gradient")
+
+    if op.get("stroke_color") is not None or op.get("stroke_width") is not None:
+        ps = layer.find("path-stroke")
+        if ps is None:
+            ps = ET.SubElement(layer, "path-stroke")
+        ps.attrib["enabled"] = "true"
+        ps.attrib["direction"] = str(op.get("stroke_direction", ps.attrib.get("direction", "centered")))
+        ps.attrib["cap"] = str(op.get("stroke_cap", ps.attrib.get("cap", "round")))
+        ps.attrib["join"] = str(op.get("stroke_join", ps.attrib.get("join", "round")))
+        if op.get("stroke_start") is not None:
+            ps.attrib["start"] = str(op["stroke_start"])
+        if op.get("stroke_end") is not None:
+            ps.attrib["end"] = str(op["stroke_end"])
+        if op.get("stroke_end_size") is not None:
+            ps.attrib["end-size"] = f"{float(op['stroke_end_size']):.2f}"
+        if op.get("stroke_color") is not None:
+            c_el = ps.find("color") or ET.SubElement(ps, "color")
+            c_el.attrib["value"] = str(op["stroke_color"])
+        if op.get("stroke_width") is not None:
+            s_el = ps.find("size") or ET.SubElement(ps, "size")
+            s_el.attrib["value"] = f"{float(op['stroke_width']):.2f}"
+        elif ps.find("size") is None:
+            ET.SubElement(ps, "size", {"value": "6.0"})
+        applied.append("path-stroke")
+
+    if op.get("border_color") is not None or op.get("border_width") is not None:
+        bd = layer.find("border")
+        if bd is None:
+            bd = ET.SubElement(layer, "border")
+        bd.attrib["enabled"] = "true"
+        bd.attrib["direction"] = str(op.get("border_direction", bd.attrib.get("direction", "outside")))
+        if op.get("border_color") is not None:
+            (bd.find("color") or ET.SubElement(bd, "color")).attrib["value"] = str(op["border_color"])
+        if op.get("border_width") is not None:
+            (bd.find("size") or ET.SubElement(bd, "size")).attrib["value"] = f"{float(op['border_width']):.2f}"
+        elif bd.find("size") is None:
+            ET.SubElement(bd, "size", {"value": "6.0"})
+        (bd.find("opacity") or ET.SubElement(bd, "opacity")).attrib["value"] = f"{float(op.get('border_opacity', 1.0)):.2f}"
+        (bd.find("hardness") or ET.SubElement(bd, "hardness")).attrib["value"] = f"{float(op.get('border_hardness', 1.0)):.2f}"
+        (bd.find("offset") or ET.SubElement(bd, "offset")).attrib["value"] = str(op.get("border_offset", "0.0,0.0"))
+        applied.append("border")
+
+    sh = op.get("shadow")
+    if isinstance(sh, dict):
+        sd = layer.find("shadow")
+        if sd is None:
+            sd = ET.SubElement(layer, "shadow")
+        sd.attrib["enabled"] = "true"
+        sd.attrib["direction"] = str(sh.get("direction", "outside"))
+        (sd.find("color") or ET.SubElement(sd, "color")).attrib["value"] = str(sh.get("color", "#ff000000"))
+        (sd.find("size") or ET.SubElement(sd, "size")).attrib["value"] = f"{float(sh.get('size', 20.0)):.2f}"
+        (sd.find("opacity") or ET.SubElement(sd, "opacity")).attrib["value"] = f"{float(sh.get('opacity', 0.65)):.2f}"
+        (sd.find("hardness") or ET.SubElement(sd, "hardness")).attrib["value"] = f"{float(sh.get('hardness', 0.4)):.2f}"
+        (sd.find("offset") or ET.SubElement(sd, "offset")).attrib["value"] = str(sh.get("offset", "0.0,8.0"))
+        applied.append("shadow")
+
+    return applied
+
+
+def _add_svg_or_path_in_tree(tree: ET.ElementTree, op: Dict[str, Any]) -> Dict[str, Any]:
+    """Insert a custom SVG vector path (`d` / `path_data`) or external `.svg` file directly into the scene tree."""
+    from .android_tools import import_svg_to_xml
+    from .effects_db import get_effect_schema
+
+    root = tree.getroot()
+    used = _all_ids(root)
+    w = int(float(root.attrib.get("width", "1080")))
+    h = int(float(root.attrib.get("height", "1080")))
+    total_ms = int(float(root.attrib.get("totalTime", "10000")))
+    st = int(op.get("start_ms", 0))
+    et = int(op["end_ms"]) if op.get("end_ms") is not None else total_ms
+    parent_id = op.get("parent_id")
+    is_3d = bool(op.get("three_d", False))
+    lz = float(op.get("z", 0.0))
+
+    raw_d = op.get("d") or op.get("path_data") or op.get("pathData")
+    svg_file = op.get("svg") or op.get("src")
+
+    if raw_d:
+        nid = _next_id(used, int(op["id"]) if op.get("id") is not None else None)
+        has_fill = op.get("fill_color") is not None or op.get("color") is not None or isinstance(op.get("gradient"), dict)
+        fill_type = str(op.get("fill_type") or ("gradient" if isinstance(op.get("gradient"), dict) else ("color" if has_fill else "none")))
+        attrs: Dict[str, str] = {
+            "id": str(nid),
+            "label": str(op.get("label") or f"Vector Path {nid}"),
+            "startTime": str(st),
+            "endTime": str(et),
+            "fillType": fill_type,
+            "s": ".path",
+        }
+        if parent_id is not None:
+            attrs["parent"] = str(parent_id)
+        if is_3d or abs(lz) > 1e-3:
+            attrs["threeD"] = "true"
+        if op.get("blending"):
+            attrs["blending"] = str(op["blending"])
+        el = ET.SubElement(root, "shape", attrs)
+        tr = ET.SubElement(el, "transform")
+        lx = float(op["x"]) if op.get("x") is not None else (0.0 if parent_id is not None else w / 2.0)
+        ly = float(op["y"]) if op.get("y") is not None else (0.0 if parent_id is not None else h / 2.0)
+        ET.SubElement(tr, "location", {"value": f"{lx:.2f},{ly:.2f},{lz:.2f}"})
+        if op.get("scale") is not None:
+            sc_v = op["scale"]
+            sc_str = f"{sc_v},{sc_v}" if isinstance(sc_v, (int, float)) else str(sc_v)
+            ET.SubElement(tr, "scale", {"value": sc_str})
+        if fill_type == "color":
+            ET.SubElement(el, "fillColor", {"value": str(op.get("fill_color") or op.get("color") or "#ffffffff")})
+        p_attrs = {"d": str(raw_d)}
+        if op.get("closed") is not None:
+            p_attrs["closed"] = "true" if op["closed"] else "false"
+        ET.SubElement(el, "path", p_attrs)
+        _apply_layer_styles(el, op)
+    elif svg_file:
+        imp = import_svg_to_xml(Path(str(svg_file)), width=w, height=h, dur_sec=max(0.1, (et - st) / 1000.0), base_id=max(used, default=499) + 1)
+        el = ET.fromstring(imp["xml"])
+        nid = _reassign_ids_recursive(el, used)
+        el.attrib["startTime"] = str(st)
+        el.attrib["endTime"] = str(et)
+        if op.get("label"):
+            el.attrib["label"] = str(op["label"])
+        if parent_id is not None:
+            el.attrib["parent"] = str(parent_id)
+        if is_3d or abs(lz) > 1e-3:
+            el.attrib["threeD"] = "true"
+        if op.get("blending"):
+            el.attrib["blending"] = str(op["blending"])
+        if op.get("x") is not None or op.get("y") is not None or op.get("z") is not None:
+            tr = el.find("transform") or ET.SubElement(el, "transform")
+            loc = tr.find("location") or ET.SubElement(tr, "location")
+            lx = float(op.get("x", 0.0 if parent_id is not None else w / 2.0))
+            ly = float(op.get("y", 0.0 if parent_id is not None else h / 2.0))
+            loc.attrib["value"] = f"{lx:.2f},{ly:.2f},{lz:.2f}"
+        if op.get("scale") is not None:
+            tr = el.find("transform") or ET.SubElement(el, "transform")
+            sc = tr.find("scale") or ET.SubElement(tr, "scale")
+            sc_v = op["scale"]
+            sc.attrib["value"] = f"{sc_v},{sc_v}" if isinstance(sc_v, (int, float)) else str(sc_v)
+        _apply_layer_styles(el, op)
+        root.append(el)
+    else:
+        raise ValueError("add-svg / add-path requires 'd' (or 'path_data') or 'svg' file path.")
+
+    # Optional validated effects (e.g. absent.drawingprogress for trim-path animation)
+    for ef_spec in list(op.get("effects") or []):
+        eid = ef_spec.get("effect") or ef_spec.get("id")
+        if not eid:
+            continue
+        schema = get_effect_schema(str(eid))
+        if not schema:
+            raise ValueError(f"Unknown effect '{eid}' in add-svg. Search with `amx effects --search`.")
+        overrides = ef_spec.get("params") or {}
+        ef_el = ET.SubElement(el, "effect", {"id": schema["absentId"]})
+        applied_p = set()
+        for sp in schema["params"]:
+            pid = sp["id"]
+            val = str(overrides[pid]) if pid in overrides else str(sp.get("default", "0"))
+            ET.SubElement(ef_el, "property", {"name": pid, "type": sp.get("type", "float"), "value": val})
+            applied_p.add(pid)
+        for k, v in overrides.items():
+            if k not in applied_p:
+                ET.SubElement(ef_el, "property", {"name": k, "type": "float", "value": str(v)})
+
+    return {"action": "add-svg", "id": nid, "tag": el.tag, "label": el.attrib.get("label", "")}
+
+
 def apply_batch_ops(
     scene_path: Path,
     out_path: Path,
     ops: List[Dict[str, Any]],
 ) -> Dict[str, Any]:
-    """Execute an ordered list of declarative scene/layer/group/rig/caption operations safely without raw XML strings.
+    """Execute an ordered list of declarative scene/layer/group/svg/rig/caption operations in memory with 1 atomic XML write at the end.
 
-    Supports `"save_as": "name"` on any op and `"$name"` / `"$prev"` references in ID fields.
+    Supports `"save_as": "name"` on any op (including dotted rig sub-IDs like `$rig.cam`, `$rig.root`, `$rig.last`, `$vel.master`, `$vel.beat0`) and `"$prev"` references.
     """
+    global _BATCH_TREE_CTX
     from .motion_gen import (
         CAMERA_MOVE_PRESETS,
         build_camera3d_rig,
@@ -2042,216 +2285,261 @@ def apply_batch_ops(
             return [_resolve_ref(x) for x in val]
         return val
 
-    for idx_op, raw_op in enumerate(ops):
-        op = dict(raw_op)
-        save_as = op.pop("save_as", None)
-        for rk in ("id", "parent_id", "ungroup_id", "to_ids", "layer_ids", "ids", "from_id"):
-            if rk in op and op[rk] is not None:
-                op[rk] = _resolve_ref(op[rk])
+    tree_mem = ET.parse(scene_path)
+    prev_ctx = _BATCH_TREE_CTX
+    _BATCH_TREE_CTX = tree_mem
+    try:
+        for idx_op, raw_op in enumerate(ops):
+            op = dict(raw_op)
+            save_as = op.pop("save_as", None)
+            for rk in ("id", "parent_id", "ungroup_id", "to_ids", "layer_ids", "ids", "from_id"):
+                if rk in op and op[rk] is not None:
+                    op[rk] = _resolve_ref(op[rk])
 
-        cur_in = scene_path if idx_op == 0 else out_path
-        act = str(op.get("action", "")).strip().lower()
-        r: Dict[str, Any]
+            act = str(op.get("action", "")).strip().lower()
+            r: Dict[str, Any]
 
-        if act == "add":
-            font_val = op.get("font")
-            f_path = op.get("font_path") or (font_val if font_val and (str(font_val).endswith((".ttf", ".otf")) or "/" in str(font_val) or "\\" in str(font_val)) else None)
-            f_fam = op.get("font_family") or (font_val if font_val and not f_path else None)
-            r = add_layer(
-                cur_in, out_path,
-                kind=str(op.get("kind", "shape")),
-                label=op.get("label"),
-                start_ms=int(op.get("start_ms", 0)),
-                end_ms=int(op["end_ms"]) if op.get("end_ms") is not None else None,
-                src=op.get("src"),
-                text=op.get("text"),
-                shape=str(op.get("shape", ".rect")),
-                color=str(op.get("color", "#ffffffff")),
-                font_path=f_path,
-                font_family=f_fam,
-                font_size=float(op.get("font_size", 72.0)),
-                blending=op.get("blending"),
-                parent_id=int(op["parent_id"]) if op.get("parent_id") is not None else None,
-                three_d=bool(op.get("three_d", False)),
-                layer_id=int(op["id"]) if op.get("id") is not None else None,
-                insert_index=int(op["insert_index"]) if op.get("insert_index") is not None else None,
-                gain=float(op.get("gain", 1.0)),
-                fade_in_ms=int(op.get("fade_in_ms", 0)),
-                fade_out_ms=int(op.get("fade_out_ms", 0)),
-                keep_pitch=bool(op.get("keep_pitch", True)),
-            )
-            nid_add = int(r["id"])
-            if op.get("x") is not None or op.get("y") is not None or op.get("z") is not None:
-                lx = float(op.get("x", 0.0))
-                ly = float(op.get("y", 0.0))
-                lz = float(op.get("z", 0.0))
-                set_layer_property(out_path, out_path, nid_add, "location", f"{lx:.2f},{ly:.2f},{lz:.2f}")
-            for extra_k in ("size", "align", "speed", "inTime", "outTime"):
-                if op.get(extra_k) is not None:
-                    set_layer_property(out_path, out_path, nid_add, extra_k, str(op[extra_k]))
-        elif act == "add-fx":
-            params = {str(k): str(v) for k, v in (op.get("params") or {}).items()}
-            r = add_effect_to_layer(cur_in, out_path, int(op["id"]), str(op["effect"]), params)
-        elif act == "add-audio-fx":
-            params = {str(k): str(v) for k, v in (op.get("params") or {}).items()}
-            r = add_audio_effect_to_layer(cur_in, out_path, int(op["id"]), str(op["effect"]), params)
-        elif act == "set":
-            r = set_layer_property(
-                cur_in, out_path, int(op["id"]), str(op["prop"]), str(op["value"]),
-                effect_id=op.get("effect"), prop_type=op.get("prop_type"),
-            )
-        elif act == "set-kf":
-            r = set_layer_keyframe(
-                cur_in, out_path, int(op["id"]), str(op["prop"]), float(op["t"]), str(op["value"]),
-                easing=op.get("easing") or op.get("e"), effect_id=op.get("effect"),
-                prop_type=op.get("prop_type"), clear=bool(op.get("clear", False)),
-            )
-        elif act == "set-kfs":
-            keys = list(op.get("keys") or [])
-            if not keys:
-                raise ValueError(f"Batch op #{idx_op} 'set-kfs' requires non-empty 'keys' list.")
-            # Auto-fix accidental easing placed only on kf[0] -> move to kf[1]
-            if len(keys) >= 2 and (keys[0].get("easing") or keys[0].get("e")) and all(not (k.get("easing") or k.get("e")) for k in keys[1:]):
-                keys = [dict(k) for k in keys]
-                keys[1]["easing"] = keys[0].pop("easing", None) or keys[0].pop("e", None)
-            last_r: Dict[str, Any] = {}
-            for k_i, k in enumerate(keys):
-                last_r = set_layer_keyframe(
-                    cur_in if k_i == 0 else out_path, out_path, int(op["id"]), str(op["prop"]),
-                    float(k["t"]), str(k["v"]), easing=k.get("easing") or k.get("e"),
-                    effect_id=op.get("effect"), prop_type=op.get("prop_type"),
-                    clear=bool(op.get("clear", False)) and k_i == 0,
+            if act == "add":
+                font_val = op.get("font")
+                f_path = op.get("font_path") or (font_val if font_val and (str(font_val).endswith((".ttf", ".otf")) or "/" in str(font_val) or "\\" in str(font_val)) else None)
+                f_fam = op.get("font_family") or (font_val if font_val and not f_path else None)
+                r = add_layer(
+                    scene_path, out_path,
+                    kind=str(op.get("kind", "shape")),
+                    label=op.get("label"),
+                    start_ms=int(op.get("start_ms", 0)),
+                    end_ms=int(op["end_ms"]) if op.get("end_ms") is not None else None,
+                    src=op.get("src"),
+                    text=op.get("text"),
+                    shape=str(op.get("shape", ".rect")),
+                    color=str(op.get("color", "#ffffffff")),
+                    font_path=f_path,
+                    font_family=f_fam,
+                    font_size=float(op.get("font_size", 72.0)),
+                    blending=op.get("blending"),
+                    parent_id=int(op["parent_id"]) if op.get("parent_id") is not None else None,
+                    three_d=bool(op.get("three_d", False)),
+                    layer_id=int(op["id"]) if op.get("id") is not None else None,
+                    insert_index=int(op["insert_index"]) if op.get("insert_index") is not None else None,
+                    gain=float(op.get("gain", 1.0)),
+                    fade_in_ms=int(op.get("fade_in_ms", 0)),
+                    fade_out_ms=int(op.get("fade_out_ms", 0)),
+                    keep_pitch=bool(op.get("keep_pitch", True)),
                 )
-            r = {"action": "set-kfs", "layerId": int(op["id"]), "prop": op["prop"], "count": len(keys), "output": str(out_path)}
-        elif act == "dual-phase":
-            dp = build_dual_phase_xml(
-                str(op["prop"]), str(op["in_peak"]), str(op["mid"]), str(op["out_peak"]),
-                preset=str(op.get("preset", "silk")),
-                custom_bezier=tuple(op["bezier"]) if op.get("bezier") else None,
-                mid_t=float(op.get("mid_t", 0.45)),
-                prop_type=op.get("prop_type"),
-            )
-            kf = dp["keyflow"]
-            mt = max(0.05, min(0.95, float(op.get("mid_t", 0.45))))
-            pts = [
-                (0.0, str(op["in_peak"]), None),
-                (mt, str(op["mid"]), _bezier_expr(kf["arrive"])),
-                (1.0, str(op["out_peak"]), _bezier_expr(kf["depart"])),
-            ]
-            for k_i, (kt, kv, ke) in enumerate(pts):
-                set_layer_keyframe(
-                    cur_in if k_i == 0 else out_path, out_path, int(op["id"]), str(op["prop"]),
-                    kt, kv, easing=ke, effect_id=op.get("effect"),
-                    prop_type=op.get("prop_type"), clear=(k_i == 0),
-                )
-            r = {"action": "dual-phase", "layerId": int(op["id"]), "prop": op["prop"], "preset": dp["preset"], "output": str(out_path)}
-        elif act == "add-captions":
-            r = _add_captions_bulk(cur_in, out_path, op)
-        elif act == "add-rig":
-            tree = ET.parse(cur_in)
-            root = tree.getroot()
-            used = _all_ids(root)
-            base_id = int(op.get("base_id") or (max(used, default=199) + 1))
-            w = int(float(root.attrib.get("width", "1080")))
-            h = int(float(root.attrib.get("height", "1080")))
-            dur_s = float(op.get("dur") or (float(root.attrib.get("totalTime", "10000")) / 1000.0))
-            rtype = str(op.get("rig_type", op.get("type", "camera3d"))).lower()
-            if rtype == "camera3d":
-                root.attrib["depthOrder"] = "true"
-                cam_z = float(op.get("camera_z", -1250.0))
-                rack = [float(x) for x in op["rack_focus"]] if op.get("rack_focus") else None
-                if op.get("sequence"):
-                    seq = op["sequence"] if isinstance(op["sequence"], list) else [m.strip() for m in str(op["sequence"]).split(",")]
-                    wps = build_camera_sequence_waypoints(seq)
-                elif op.get("move"):
-                    wps = list(CAMERA_MOVE_PRESETS[str(op["move"]).lower()])
-                    if str(op["move"]).lower() == "rack-focus" and not rack:
-                        rack = [abs(cam_z) - 320.0, abs(cam_z), abs(cam_z) + 340.0]
+                nid_add = int(r["id"])
+                if op.get("x") is not None or op.get("y") is not None or op.get("z") is not None:
+                    lx = float(op.get("x", 0.0))
+                    ly = float(op.get("y", 0.0))
+                    lz = float(op.get("z", 0.0))
+                    set_layer_property(scene_path, out_path, nid_add, "location", f"{lx:.2f},{ly:.2f},{lz:.2f}")
+                for extra_k in ("size", "align", "speed", "inTime", "outTime", "wrapWidth"):
+                    if op.get(extra_k) is not None:
+                        set_layer_property(scene_path, out_path, nid_add, extra_k, str(op[extra_k]))
+                _, added_el, _ = _find_layer(tree_mem.getroot(), nid_add)
+                if added_el is not None:
+                    styles_applied = _apply_layer_styles(added_el, op)
+                    if styles_applied:
+                        r["styles"] = styles_applied
+            elif act in ("add-svg", "add-path"):
+                r = _add_svg_or_path_in_tree(tree_mem, op)
+            elif act == "style":
+                tid_s = int(op["id"])
+                _, sty_el, _ = _find_layer(tree_mem.getroot(), tid_s)
+                if sty_el is None:
+                    raise ValueError(f"Layer id={tid_s} not found for 'style'.")
+                r = {"action": "style", "layerId": tid_s, "styles": _apply_layer_styles(sty_el, op)}
+            elif act == "add-fx":
+                params = {str(k): str(v) for k, v in (op.get("params") or {}).items()}
+                r = add_effect_to_layer(scene_path, out_path, int(op["id"]), str(op["effect"]), params)
+            elif act == "add-audio-fx":
+                params = {str(k): str(v) for k, v in (op.get("params") or {}).items()}
+                r = add_audio_effect_to_layer(scene_path, out_path, int(op["id"]), str(op["effect"]), params)
+            elif act == "set":
+                prop_n = str(op.get("prop", ""))
+                style_keys = {"corner_radius", "fill_type", "fill_color", "gradient", "stroke_color", "stroke_width", "border_color", "border_width", "shadow"}
+                if prop_n in style_keys or any(k in op for k in style_keys):
+                    tid_s = int(op["id"])
+                    _, sty_el, _ = _find_layer(tree_mem.getroot(), tid_s)
+                    if sty_el is None:
+                        raise ValueError(f"Layer id={tid_s} not found for 'set'.")
+                    sty_op = dict(op)
+                    if prop_n in style_keys and "value" in op:
+                        sty_op[prop_n] = op["value"]
+                    r = {"action": "set", "layerId": tid_s, "styles": _apply_layer_styles(sty_el, sty_op)}
                 else:
-                    raw_wps = op.get("waypoints") or [[0, 0, 0, 0, 0], [1, 0, 0, -400, 0]]
-                    wps = [tuple(float(v) for v in wp) for wp in raw_wps]
-                rig = build_camera3d_rig(
-                    wps, dur_sec=dur_s, width=w, height=h, fov=float(op.get("fov", 45.0)),
-                    camera_z=cam_z, preset=str(op.get("preset", "smooth")),
-                    with_shake_null=str(op.get("shake_mode", "subtle")) != "none",
-                    with_focus_blur=bool(op.get("with_focus_blur", True)),
-                    base_id=base_id, shake_mode=str(op.get("shake_mode", "subtle")), rack_focus=rack,
+                    r = set_layer_property(
+                        scene_path, out_path, int(op["id"]), prop_n, str(op["value"]),
+                        effect_id=op.get("effect"), prop_type=op.get("prop_type"),
+                    )
+            elif act == "set-kf":
+                r = set_layer_keyframe(
+                    scene_path, out_path, int(op["id"]), str(op["prop"]), float(op["t"]), str(op["value"]),
+                    easing=op.get("easing") or op.get("e"), effect_id=op.get("effect"),
+                    prop_type=op.get("prop_type"), clear=bool(op.get("clear", False)),
                 )
+            elif act == "set-kfs":
+                keys = list(op.get("keys") or [])
+                if not keys:
+                    raise ValueError(f"Batch op #{idx_op} 'set-kfs' requires non-empty 'keys' list.")
+                if len(keys) >= 2 and (keys[0].get("easing") or keys[0].get("e")) and all(not (k.get("easing") or k.get("e")) for k in keys[1:]):
+                    keys = [dict(k) for k in keys]
+                    keys[1]["easing"] = keys[0].pop("easing", None) or keys[0].pop("e", None)
+                for k_i, k in enumerate(keys):
+                    set_layer_keyframe(
+                        scene_path, out_path, int(op["id"]), str(op["prop"]),
+                        float(k["t"]), str(k["v"]), easing=k.get("easing") or k.get("e"),
+                        effect_id=op.get("effect"), prop_type=op.get("prop_type"),
+                        clear=bool(op.get("clear", False)) and k_i == 0,
+                    )
+                r = {"action": "set-kfs", "layerId": int(op["id"]), "prop": op["prop"], "count": len(keys), "output": str(out_path)}
+            elif act == "dual-phase":
+                dp = build_dual_phase_xml(
+                    str(op["prop"]), str(op["in_peak"]), str(op["mid"]), str(op["out_peak"]),
+                    preset=str(op.get("preset", "silk")),
+                    custom_bezier=tuple(op["bezier"]) if op.get("bezier") else None,
+                    mid_t=float(op.get("mid_t", 0.45)),
+                    prop_type=op.get("prop_type"),
+                )
+                kf = dp["keyflow"]
+                mt = max(0.05, min(0.95, float(op.get("mid_t", 0.45))))
+                pts = [
+                    (0.0, str(op["in_peak"]), None),
+                    (mt, str(op["mid"]), _bezier_expr(kf["arrive"])),
+                    (1.0, str(op["out_peak"]), _bezier_expr(kf["depart"])),
+                ]
+                for k_i, (kt, kv, ke) in enumerate(pts):
+                    set_layer_keyframe(
+                        scene_path, out_path, int(op["id"]), str(op["prop"]),
+                        kt, kv, easing=ke, effect_id=op.get("effect"),
+                        prop_type=op.get("prop_type"), clear=(k_i == 0),
+                    )
+                r = {"action": "dual-phase", "layerId": int(op["id"]), "prop": op["prop"], "preset": dp["preset"], "output": str(out_path)}
+            elif act == "add-captions":
+                r = _add_captions_bulk(scene_path, out_path, op)
+            elif act == "add-rig":
+                root = tree_mem.getroot()
+                used = _all_ids(root)
+                base_id = int(op.get("base_id") or (max(used, default=199) + 1))
+                w = int(float(root.attrib.get("width", "1080")))
+                h = int(float(root.attrib.get("height", "1080")))
+                dur_s = float(op.get("dur") or (float(root.attrib.get("totalTime", "10000")) / 1000.0))
+                rtype = str(op.get("rig_type", op.get("type", "camera3d"))).lower()
+                if rtype == "camera3d":
+                    root.attrib["depthOrder"] = "true"
+                    cam_z = float(op.get("camera_z", -1250.0))
+                    rack = [float(x) for x in op["rack_focus"]] if op.get("rack_focus") else None
+                    if op.get("sequence"):
+                        seq = op["sequence"] if isinstance(op["sequence"], list) else [m.strip() for m in str(op["sequence"]).split(",")]
+                        wps = build_camera_sequence_waypoints(seq)
+                    elif op.get("move"):
+                        wps = list(CAMERA_MOVE_PRESETS[str(op["move"]).lower()])
+                        if str(op["move"]).lower() == "rack-focus" and not rack:
+                            rack = [abs(cam_z) - 320.0, abs(cam_z), abs(cam_z) + 340.0]
+                    else:
+                        raw_wps = op.get("waypoints") or [[0, 0, 0, 0, 0], [1, 0, 0, -400, 0]]
+                        wps = [tuple(float(v) for v in wp) for wp in raw_wps]
+                    rig = build_camera3d_rig(
+                        wps, dur_sec=dur_s, width=w, height=h, fov=float(op.get("fov", 45.0)),
+                        camera_z=cam_z, preset=str(op.get("preset", "smooth")),
+                        with_shake_null=str(op.get("shake_mode", "subtle")) != "none",
+                        with_focus_blur=bool(op.get("with_focus_blur", True)),
+                        base_id=base_id, shake_mode=str(op.get("shake_mode", "subtle")), rack_focus=rack,
+                    )
+                else:
+                    beats = [float(b) for b in (op.get("beats_ms") or [0, 500, 1000, 1500])]
+                    rig = build_velocity_rig(beats, dur_sec=dur_s, width=w, height=h, preset=str(op.get("preset", "smooth")), base_id=base_id)
+                frag = ET.fromstring(f"<_wrap>{rig['xml']}</_wrap>")
+                for ch in list(frag):
+                    root.append(ch)
+                r = {"action": "add-rig", "rigType": rtype, "id": rig.get("cameraId") or rig.get("masterNullId"), "rig": {k: v for k, v in rig.items() if k != "xml"}, "output": str(out_path)}
+                # Expose dotted sub-IDs when save_as is provided
+                if save_as:
+                    pfx = str(save_as)
+                    if rtype == "camera3d":
+                        saved_vars[f"{pfx}.cam"] = int(rig["cameraId"])
+                        saved_vars[f"{pfx}.root"] = int(rig["rootNullId"])
+                        saved_vars[f"{pfx}.last"] = int(rig["lastNullId"])
+                        saved_vars[f"{pfx}.null"] = int(rig["lastNullId"])
+                        for m_i, mid in enumerate(rig.get("moveNullIds") or []):
+                            saved_vars[f"{pfx}.move{m_i}"] = int(mid)
+                    else:
+                        saved_vars[f"{pfx}.master"] = int(rig["masterNullId"])
+                        saved_vars[f"{pfx}.root"] = int(rig["masterNullId"])
+                        saved_vars[f"{pfx}.null"] = int(rig["masterNullId"])
+                        for b_i, bid in enumerate(rig.get("beatNullIds") or []):
+                            saved_vars[f"{pfx}.beat{b_i}"] = int(bid)
+            elif act == "group":
+                ids = [int(x) for x in (op.get("layer_ids") or op.get("ids") or [])]
+                r = group_layers(scene_path, out_path, ids, mode=str(op.get("mode", "group")), label=str(op.get("label", "Group")))
+            elif act == "ungroup":
+                r = ungroup_layer(scene_path, out_path, int(op.get("ungroup_id", op.get("id"))))
+            elif act == "split":
+                r = split_layer(scene_path, out_path, int(op["id"]), int(op["at_ms"]))
+            elif act == "duplicate":
+                r = duplicate_layer(scene_path, out_path, int(op["id"]), time_offset_ms=int(op.get("offset_ms", 0)))
+            elif act == "copy-fx":
+                r = copy_effects(scene_path, out_path, int(op.get("from_id", op.get("id"))), [int(x) for x in op["to_ids"]], replace=bool(op.get("replace", False)))
+            elif act == "copy-style":
+                r = copy_layer_style(scene_path, out_path, int(op.get("from_id", op.get("id"))), [int(x) for x in op["to_ids"]])
+            elif act == "parent":
+                pid = op.get("parent_id")
+                r = set_layer_parent(scene_path, out_path, int(op["id"]), int(pid) if pid is not None else None, clipping_mask=op.get("clipping_mask"))
+            elif act == "parent-weight":
+                r = parent_helper_weights(
+                    scene_path, out_path, int(op["id"]), int(op["parent_id"]),
+                    pos_weight=float(op.get("pos_weight", 1.0)), rot_weight=float(op.get("rot_weight", 1.0)),
+                    scale_weight=float(op.get("scale_weight", 1.0)), delay_sec=float(op.get("delay_sec", 0.0)),
+                )
+            elif act == "auto-orient":
+                r = auto_orient_to_path(scene_path, out_path, int(op["id"]), angle_offset=float(op.get("angle_offset", 0.0)), samples=int(op.get("samples", 24)))
+            elif act == "loop":
+                r = set_keyframe_loop(scene_path, out_path, int(op["id"]), str(op.get("prop", "scale")), mode=str(op.get("mode", "repeat")), pause_sec=float(op.get("pause", 0.0)))
+            elif act == "motion":
+                r = apply_motion_preset(scene_path, out_path, int(op["id"]), str(op["preset"]), dur_frac=float(op.get("dur_frac", 0.35)), keyflow=str(op.get("keyflow", "silk")))
+            elif act == "flip":
+                r = flip_layer(scene_path, out_path, int(op["id"]), axis=str(op.get("axis", "h")))
+            elif act == "fit":
+                r = fit_layer_to_canvas(scene_path, out_path, int(op["id"]), mode=str(op.get("mode", "fill")))
+            elif act == "crop":
+                c = op["crop"]
+                if isinstance(c, str):
+                    c = [float(x) for x in c.split(",")]
+                r = crop_layer(scene_path, out_path, int(op["id"]), (float(c[0]), float(c[1]), float(c[2]), float(c[3])))
+            elif act == "trim":
+                r = trim_layer_time(
+                    scene_path, out_path, int(op["id"]),
+                    start_ms=int(op["start_ms"]) if op.get("start_ms") is not None else None,
+                    end_ms=int(op["end_ms"]) if op.get("end_ms") is not None else None,
+                    shift_ms=int(op.get("shift_ms", 0)),
+                )
+            elif act == "reorder":
+                r = reorder_layer(scene_path, out_path, int(op["id"]), position=str(op.get("position", "top")))
+            elif act == "flags":
+                r = update_layer_flags(
+                    scene_path, out_path, int(op["id"]),
+                    label=op.get("label"), blending=op.get("blending"),
+                    hidden=op.get("hidden"), locked=op.get("locked"),
+                    three_d=op.get("three_d"), clipping_mask=op.get("clipping_mask"),
+                )
+            elif act == "delete":
+                r = delete_layer(scene_path, out_path, int(op["id"]))
             else:
-                beats = [float(b) for b in (op.get("beats_ms") or [0, 500, 1000, 1500])]
-                rig = build_velocity_rig(beats, dur_sec=dur_s, width=w, height=h, preset=str(op.get("preset", "smooth")), base_id=base_id)
-            frag = ET.fromstring(f"<_wrap>{rig['xml']}</_wrap>")
-            for ch in list(frag):
-                root.append(ch)
-            _write_xml(tree, out_path)
-            r = {"action": "add-rig", "rigType": rtype, "id": rig.get("cameraId") or rig.get("masterNullId"), "rig": {k: v for k, v in rig.items() if k != "xml"}, "output": str(out_path)}
-        elif act == "group":
-            ids = [int(x) for x in (op.get("layer_ids") or op.get("ids") or [])]
-            r = group_layers(cur_in, out_path, ids, mode=str(op.get("mode", "group")), label=str(op.get("label", "Group")))
-        elif act == "ungroup":
-            r = ungroup_layer(cur_in, out_path, int(op.get("ungroup_id", op.get("id"))))
-        elif act == "split":
-            r = split_layer(cur_in, out_path, int(op["id"]), int(op["at_ms"]))
-        elif act == "duplicate":
-            r = duplicate_layer(cur_in, out_path, int(op["id"]), time_offset_ms=int(op.get("offset_ms", 0)))
-        elif act == "copy-fx":
-            r = copy_effects(cur_in, out_path, int(op.get("from_id", op.get("id"))), [int(x) for x in op["to_ids"]], replace=bool(op.get("replace", False)))
-        elif act == "copy-style":
-            r = copy_layer_style(cur_in, out_path, int(op.get("from_id", op.get("id"))), [int(x) for x in op["to_ids"]])
-        elif act == "parent":
-            pid = op.get("parent_id")
-            r = set_layer_parent(cur_in, out_path, int(op["id"]), int(pid) if pid is not None else None, clipping_mask=op.get("clipping_mask"))
-        elif act == "parent-weight":
-            r = parent_helper_weights(
-                cur_in, out_path, int(op["id"]), int(op["parent_id"]),
-                pos_weight=float(op.get("pos_weight", 1.0)), rot_weight=float(op.get("rot_weight", 1.0)),
-                scale_weight=float(op.get("scale_weight", 1.0)), delay_sec=float(op.get("delay_sec", 0.0)),
-            )
-        elif act == "auto-orient":
-            r = auto_orient_to_path(cur_in, out_path, int(op["id"]), angle_offset=float(op.get("angle_offset", 0.0)), samples=int(op.get("samples", 24)))
-        elif act == "loop":
-            r = set_keyframe_loop(cur_in, out_path, int(op["id"]), str(op.get("prop", "scale")), mode=str(op.get("mode", "repeat")), pause_sec=float(op.get("pause", 0.0)))
-        elif act == "motion":
-            r = apply_motion_preset(cur_in, out_path, int(op["id"]), str(op["preset"]), dur_frac=float(op.get("dur_frac", 0.35)), keyflow=str(op.get("keyflow", "silk")))
-        elif act == "flip":
-            r = flip_layer(cur_in, out_path, int(op["id"]), axis=str(op.get("axis", "h")))
-        elif act == "fit":
-            r = fit_layer_to_canvas(cur_in, out_path, int(op["id"]), mode=str(op.get("mode", "fill")))
-        elif act == "crop":
-            c = op["crop"]
-            if isinstance(c, str):
-                c = [float(x) for x in c.split(",")]
-            r = crop_layer(cur_in, out_path, int(op["id"]), (float(c[0]), float(c[1]), float(c[2]), float(c[3])))
-        elif act == "trim":
-            r = trim_layer_time(
-                cur_in, out_path, int(op["id"]),
-                start_ms=int(op["start_ms"]) if op.get("start_ms") is not None else None,
-                end_ms=int(op["end_ms"]) if op.get("end_ms") is not None else None,
-                shift_ms=int(op.get("shift_ms", 0)),
-            )
-        elif act == "reorder":
-            r = reorder_layer(cur_in, out_path, int(op["id"]), position=str(op.get("position", "top")))
-        elif act == "flags":
-            r = update_layer_flags(
-                cur_in, out_path, int(op["id"]),
-                label=op.get("label"), blending=op.get("blending"),
-                hidden=op.get("hidden"), locked=op.get("locked"),
-                three_d=op.get("three_d"), clipping_mask=op.get("clipping_mask"),
-            )
-        elif act == "delete":
-            r = delete_layer(cur_in, out_path, int(op["id"]))
-        else:
-            raise ValueError(f"Unknown batch action '{act}' at op #{idx_op}.")
+                raise ValueError(f"Unknown batch action '{act}' at op #{idx_op}.")
 
-        cur_id: Optional[int] = None
-        for id_key in ("id", "newId", "groupId", "rightId"):
-            if id_key in r and isinstance(r[id_key], int):
-                cur_id = r[id_key]
-                last_id = cur_id
-                break
-        if save_as and cur_id is not None:
-            saved_vars[str(save_as)] = cur_id
-        results.append(r)
+            cur_id: Optional[int] = None
+            for id_key in ("id", "newId", "groupId", "rightId"):
+                if id_key in r and isinstance(r[id_key], int):
+                    cur_id = r[id_key]
+                    last_id = cur_id
+                    break
+            if save_as and cur_id is not None:
+                saved_vars[str(save_as)] = cur_id
+            results.append(r)
+
+        # Single atomic write to disk after ALL ops succeed
+        _write_xml(tree_mem, out_path, force=True)
+    finally:
+        _BATCH_TREE_CTX = prev_ctx
 
     return {
         "ok": True,

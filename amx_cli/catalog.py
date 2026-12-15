@@ -242,13 +242,13 @@ SCHEMAS: Dict[str, Dict[str, Any]] = {
 <nullobj id="200" label="Cam Null" startTime="0" endTime="5000">
   <transform>
     <location>
-      <kf t="0.0" v="540.0,540.0,0.0" e="cubicBezier 0.0 0.51 0.32 1.0"/>
-      <kf t="0.5" v="540.0,540.0,-650.0" e="cubicBezier 0.68 0.0 1.0 0.49"/>
-      <kf t="1.0" v="540.0,540.0,300.0"/>
+      <kf t="0.0" v="540.0,540.0,0.0"/>
+      <kf t="0.5" v="540.0,540.0,-650.0" e="cubicBezier 0.0 0.51 0.32 1.0"/>
+      <kf t="1.0" v="540.0,540.0,300.0" e="cubicBezier 0.68 0.0 1.0 0.49"/>
     </location>
     <rotation>
-      <kf t="0.0" v="0.0" e="cubicBezier 0.0 0.51 0.32 1.0"/>
-      <kf t="1.0" v="-18.0"/>
+      <kf t="0.0" v="0.0"/>
+      <kf t="1.0" v="-18.0" e="cubicBezier 0.0 0.51 0.32 1.0"/>
     </rotation>
   </transform>
 </nullobj>
@@ -287,18 +287,18 @@ SCHEMAS: Dict[str, Dict[str, Any]] = {
 <nullobj id="11" parent="10" label="Clip 1 Zoom Null" startTime="0" endTime="1000">
   <transform>
     <scale>
-      <kf t="0.0" v="1.45,1.45" e="cubicBezier 0.0 0.51 0.32 1.0"/>
-      <kf t="0.5" v="1.0,1.0" e="cubicBezier 0.68 0.0 1.0 0.49"/>
-      <kf t="1.0" v="0.82,0.82"/>
+      <kf t="0.0" v="1.45,1.45"/>
+      <kf t="0.5" v="1.0,1.0" e="cubicBezier 0.0 0.51 0.32 1.0"/>
+      <kf t="1.0" v="0.82,0.82" e="cubicBezier 0.68 0.0 1.0 0.49"/>
     </scale>
   </transform>
 </nullobj>
 
-<!-- Media layer parented to Clip 1 Null -->
+<!-- Media layer parented to Clip 1 Null (relative location 0,0,0 = parent center) -->
 <shape id="12" parent="11" label="Clip 1" startTime="0" endTime="1000" fillType="media" fillImage="shot1.jpg" mediaFillMode="fill" s=".rect">
-  <transform><location value="540.0,540.0,0.0"/></transform>
+  <transform><location value="0.0,0.0,0.0"/></transform>
   <property name="size" type="vec2" value="540.0,540.0"/>
-  <effect id="absent.tile"><property name="mirror" type="bool" value="true"/></effect>
+  <effect id="absent.tiles"><property name="mirror" type="switch" value="true"/></effect>
   <effect id="absent.motionblur"/>
 </shape>""",
     },
@@ -317,10 +317,10 @@ SCHEMAS: Dict[str, Dict[str, Any]] = {
             "Runtime Keyframe Loop attributes on any channel/property: `loop=\"repeat\"` or `loop=\"pingpong\"` with optional `loopPause=\"0.1\"`",
         ],
         "xml": """<scale loop="pingpong" loopPause="0.05">
-  <!-- Clip B arrive mirrors Clip A depart (1-x2, 1-y2, 1-x1, 1-y1) -->
-  <kf t="0.0" v="1.6,1.6" e="cubicBezier 0.0 0.51 0.32 1.0"/>
-  <kf t="0.5" v="1.0,1.0" e="cubicBezier 0.68 0.0 1.0 0.49"/>
-  <kf t="1.0" v="1.5,1.5"/>
+  <!-- Clip B arrive mirrors Clip A depart (1-x2, 1-y2, 1-x1, 1-y1); e goes on destination kf[i+1] -->
+  <kf t="0.0" v="1.6,1.6"/>
+  <kf t="0.5" v="1.0,1.0" e="cubicBezier 0.0 0.51 0.32 1.0"/>
+  <kf t="1.0" v="1.5,1.5" e="cubicBezier 0.68 0.0 1.0 0.49"/>
 </scale>""",
     },
     "transform": {
@@ -354,11 +354,11 @@ SCHEMAS: Dict[str, Dict[str, Any]] = {
     "text": {
         "title": "<text> Layer, Custom TTF Fonts & Outlines (text.cpp)",
         "summary": "Use `_fontPath` for direct .ttf/.otf files or `_fontFamily` for FontConfig system fonts. Add `<path-stroke>` for crisp outlines.",
-        "xml": """<text id="300" label="Title" startTime="0" endTime="3000" size="84.0" align="center" wrapWidth="920"
+        "xml": """<text id="300" label="Title" startTime="0" endTime="3000" fillType="color" size="24.0" align="center" wrapWidth="920"
       _fontPath="/path/to/font.ttf" _fontFamily="UnifrakturMaguntia" _fontItalic="false">
   <transform><location value="540.0,540.0,0.0"/></transform>
   <fillColor value="#ffffffff"/>
-  <path-stroke direction="outside" end-size="1.0">
+  <path-stroke enabled="true" direction="outside" end-size="1.0">
     <color value="#ff0a0a0a"/>
     <size value="10.0"/>
   </path-stroke>
@@ -429,9 +429,9 @@ SCHEMAS: Dict[str, Dict[str, Any]] = {
   <property name="falloff" type="float" value="1.0"/>
   <property name="rest1" type="vec2" value="0.0,-180.0"/>
   <property name="pin1" type="vec2">
-    <kf t="0.0" v="0.0,-180.0" e="cubicBezier 0.42 0.0 0.58 1.0"/>
+    <kf t="0.0" v="0.0,-180.0"/>
     <kf t="0.5" v="65.0,-170.0" e="cubicBezier 0.42 0.0 0.58 1.0"/>
-    <kf t="1.0" v="0.0,-180.0"/>
+    <kf t="1.0" v="0.0,-180.0" e="cubicBezier 0.42 0.0 0.58 1.0"/>
   </property>
   <property name="rest2" type="vec2" value="0.0,180.0"/>
   <property name="pin2" type="vec2" value="0.0,180.0"/>
