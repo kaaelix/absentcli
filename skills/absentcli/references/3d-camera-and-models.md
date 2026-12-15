@@ -53,10 +53,31 @@ Only one active `<camera>` drives the viewport at any given timestamp.
 CLI generator:
 
 ```bash
-amx rig --type camera3d --dur 6.0 --width 1080 --height 1080 --move orbit --preset smooth --fov 45 --camera-z -1250 -o cam_rig.xml
+# Single move with 3D <tilt>, <fov>, and shake control
+amx rig --type camera3d --dur 6.0 --width 1080 --height 1080 --move vertigo --preset smooth --shake none -o cam_rig.xml
+
+# Multi-shot camera sequence across the timeline (prevents repetitive dolly-in loops)
+amx rig --type camera3d --dur 10.0 --width 1080 --height 1080 \
+  --sequence "crane-up,whip-right,vertigo,orbit" --shake impact --rack-focus "900,1250,1650" -o cam_seq.xml
 ```
 
-Built-in `--move` presets: `dolly-in`, `dolly-out`, `crash-zoom`, `pan-left`, `pan-right`, `orbit`, `swoop`, `handheld`. Custom 3D path: `--waypoints "0:540,540,0;0.5:540,540,-600;1:540,540,200"`.
+- **All 14 built-in `--move` presets:** `dolly-in`, `dolly-out`, `crash-zoom`, `pan-left`, `pan-right`, `orbit` (with counter-yaw `<tilt>`), `swoop`, `handheld`, `vertigo` (dolly-zoom combining Z push with `<fov>` widening), `whip-left`, `whip-right`, `crane-up` (vertical rise + downward pitch `<tilt>`), `dutch-push` (roll + yaw + FOV tighten), `rack-focus` (animated `<focus-blur><distance>`).
+- **Shake profiles (`--shake`):** `none` (clean studio moves), `subtle` (default micro-drift), `impact` (brief 120ms decaying drop hit only), `handheld` (organic camera float).
+- **Custom 3D waypoints:** `--waypoints "t:x,y,z,roll[,pitch,yaw,fov];..."`.
+
+### Camera Shot Grammar (Preventing Repetitive Camera Motion)
+
+Do not repeat the same camera move (such as `dolly-in -> dolly-out -> dolly-in`) across consecutive beats. Pair distinct camera language to each musical/story section and stage layers at genuine Z depths (`z=-250` foreground, `z=0` hero, `z=+400` backdrop):
+
+| Edit section | Recommended camera language | Why it works |
+| :--- | :--- | :--- |
+| Intro / Establish | `crane-up` or `rack-focus` (`--shake none`) | Reveals layered Z parallax calmly without wasting drop energy |
+| Build / Tension | `dutch-push` or `whip-left` / `whip-right` | Adds directional momentum via `<tilt>` yaw/pitch and roll before the hit |
+| Musical Drop | `vertigo` or `crash-zoom` (`--shake impact`) | `<fov>` shift + brief decaying impact shake hits hard without constant wobble |
+| Hero / Showcase | `orbit` or `swoop` (`--shake subtle`) | Counter-yaw orbit separates foreground text from background planes |
+| Outro / Settle | `dolly-out` or slow `rack-focus` (`--shake none`) | Releases tension cleanly into stillness |
+
+`amx audit` flags `REPETITIVE_MOTION` automatically whenever 3+ consecutive camera or clip segments repeat the exact same motion axis and direction.
 
 ## 3. 3D `<light>` Specification (`camera.cpp`)
 

@@ -153,6 +153,7 @@ class _Layer:
         self.loc = _Channel(g("location"), 3, [0.0, 0.0, 0.0], unsupported)
         self.scale = _Channel(g("scale"), 2, [1.0, 1.0], unsupported)
         self.rot = _Channel(g("rotation"), 1, [0.0], unsupported)
+        self.tilt = _Channel(g("tilt"), 2, [0.0, 0.0], unsupported)
         self.opacity = _Channel(g("opacity"), 1, [1.0], unsupported)
         self.is_adjustment = any(
             ef.attrib.get("id") == "absent.backdrop" and ef.attrib.get("hidden", "false").lower() != "true"
@@ -261,17 +262,18 @@ def analyze_motion(
     by_id = {l.id: l for l in layers}
     visual = [l for l in layers if l.tag in _VISUAL_TAGS and not l.is_adjustment]
 
-    def world(l: _Layer, t: float, depth: int = 0) -> Tuple[float, float, float, float, float, float, float]:
+    def world(l: _Layer, t: float, depth: int = 0) -> Tuple[float, float, float, float, float, float, float, float, float]:
         nt = l.nt(t)
         x, y, z = l.loc.at(nt)
         sx, sy = l.scale.at(nt)
         r = l.rot.at(nt)[0]
         op = l.opacity.at(nt)[0]
+        tp, ty = l.tilt.at(nt)
         p = by_id.get(l.parent)
         if p is not None and depth < 16:
-            px, py, pz, psx, psy, pr, pop = world(p, t, depth + 1)
-            return (px + x * psx, py + y * psy, pz + z, psx * sx, psy * sy, pr + r, pop * op)
-        return (x, y, z, sx, sy, r, op)
+            px, py, pz, psx, psy, pr, pop, ptp, pty = world(p, t, depth + 1)
+            return (px + x * psx, py + y * psy, pz + z, psx * sx, psy * sy, pr + r, pop * op, ptp + tp, pty + ty)
+        return (x, y, z, sx, sy, r, op, tp, ty)
 
     n_frames = int(total_ms / dt) + 1
     times = [i * dt for i in range(n_frames)]
@@ -288,7 +290,8 @@ def analyze_motion(
                 dx, dy, dz = cur[0] - prev[0], cur[1] - prev[1], cur[2] - prev[2]
                 d_scale = (abs(cur[3] - prev[3]) + abs(cur[4] - prev[4])) / 2.0 + abs(dz) / 1250.0
                 d_rot = abs(math.radians(cur[5] - prev[5]))
-                v_px = (math.hypot(dx, dy) + d_scale * radius + d_rot * radius) * sfps
+                d_tilt = math.hypot(math.radians(cur[7] - prev[7]), math.radians(cur[8] - prev[8]))
+                v_px = (math.hypot(dx, dy) + d_scale * radius + (d_rot + d_tilt) * radius) * sfps
                 series[i] = v_px / diag * (1.0 if cur[6] > 0.03 else 0.0)
             prev = cur
         return series
@@ -521,6 +524,63 @@ def analyze_motion(
                 add("warn", "DROP_WITHOUT_HIT", None, "timeline", d,
                     f"Music drop at {d:.0f}ms has no cut or strong motion within 150ms (peak {pk:.2f} diag/s).",
                     f"Place a cut or a punch-in scale hit exactly at {d:.0f}ms.")
+
+    # --- Repetitive motion / camera monotony check (3+ consecutive identical moves) ---
+    def _dominant_sig(l: _Layer) -> Optional[str]:
+        # Compare net delta across the layer's own animated transform channels
+        x0, y0, z0 = l.loc.at(0.0)
+        x1, y1, z1 = l.loc.at(1.0)
+        sx0, sy0 = l.scale.at(0.0)
+        sx1, sy1 = l.scale.at(1.0)
+        r0, r1 = l.rot.at(0.0)[0], l.rot.at(1.0)[0]
+        p0, yw0 = l.tilt.at(0.0)
+        p1, yw1 = l.tilt.at(1.0)
+        axes = [
+            ("pan-x", (x1 - x0) / max(1.0, W)),
+            ("pan-y", (y1 - y0) / max(1.0, H)),
+            ("dolly-z", (z1 - z0) / 500.0),
+            ("zoom", ((sx1 - sx0) + (sy1 - sy0)) * 0.5 / 0.25),
+            ("roll", (r1 - r0) / 15.0),
+            ("pitch", (p1 - p0) / 10.0),
+            ("yaw", (yw1 - yw0) / 10.0),
+        ]
+        name, val = max(axes, key=lambda kv: abs(kv[1]))
+        if abs(val) < 0.12:
+            return None
+        return f"{name}:{'+' if val > 0 else '-'}"
+
+    def _check_run(seq_layers: List[_Layer], scope: str) -> None:
+        sigs = [(l, _dominant_sig(l)) for l in sorted(seq_layers, key=lambda x: (x.st, x.id))]
+        sigs = [(l, s) for l, s in sigs if s is not None]
+        if len(sigs) < 3:
+            return
+        run_start = 0
+        for i in range(1, len(sigs) + 1):
+            if i == len(sigs) or sigs[i][1] != sigs[run_start][1]:
+                run_len = i - run_start
+                if run_len >= 3:
+                    first_l, last_l = sigs[run_start][0], sigs[i - 1][0]
+                    sig = sigs[run_start][1]
+                    add(
+                        "warn", "REPETITIVE_MOTION", first_l.id, f"{scope} ({sig})", first_l.st,
+                        f"{run_len} consecutive {scope} segments repeat the exact same motion ({sig}) from {first_l.st:.0f}ms to {last_l.et:.0f}ms; movement feels monotonous.",
+                        "Alternate axes/directions or combine camera moves (e.g. `amx rig --type camera3d --sequence crane-up,whip-right,vertigo,orbit`).",
+                    )
+                run_start = i
+
+    cam_ancestors: List[_Layer] = []
+    seen_cam_ids = set()
+    for cl in (l for l in layers if l.tag == "camera"):
+        cur_pid = cl.parent
+        depth = 0
+        while cur_pid and cur_pid in by_id and cur_pid not in seen_cam_ids and depth < 24:
+            seen_cam_ids.add(cur_pid)
+            anc = by_id[cur_pid]
+            cam_ancestors.append(anc)
+            cur_pid = anc.parent
+            depth += 1
+    _check_run(cam_ancestors, "camera")
+    _check_run([l for l in visual if l.et - l.st < total_ms * 0.85], "clip")
 
     if unsupported:
         add("info", "EASING_APPROXIMATED", None, "scene", None,

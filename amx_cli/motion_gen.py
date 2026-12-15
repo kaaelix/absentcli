@@ -31,9 +31,9 @@ def build_dual_phase_xml(
 
     mt = max(0.05, min(0.95, float(mid_t)))
     inner = (
-        f'  <kf t="0.000000" v="{in_peak}" {kf["arriveAttr"]}/>\n'
-        f'  <kf t="{mt:.6f}" v="{mid_val}" {kf["departAttr"]}/>\n'
-        f'  <kf t="1.000000" v="{out_peak}"/>'
+        f'  <kf t="0.000000" v="{in_peak}"/>\n'
+        f'  <kf t="{mt:.6f}" v="{mid_val}" {kf["arriveAttr"]}/>\n'
+        f'  <kf t="1.000000" v="{out_peak}" {kf["departAttr"]}/>'
     )
     if as_transform or prop_name in ("location", "scale", "rotation", "tilt", "skew", "opacity", "pivot"):
         xml = f"<{prop_name}>\n{inner}\n</{prop_name}>"
@@ -107,20 +107,76 @@ def build_speedramp_xml(
     }
 
 
-CAMERA_MOVE_PRESETS: Dict[str, List[Tuple[float, float, float, float, float]]] = {
-    "dolly-in": [(0.0, 0, 0, 0, 0), (1.0, 0, 0, -520, 0)],
-    "dolly-out": [(0.0, 0, 0, -520, 0), (1.0, 0, 0, 0, 0)],
-    "crash-zoom": [(0.0, 0, 0, 0, 0), (0.35, 0, 0, -780, -6), (1.0, 0, 0, -420, 0)],
-    "pan-left": [(0.0, 260, 0, -120, 0), (1.0, -260, 0, -120, 0)],
-    "pan-right": [(0.0, -260, 0, -120, 0), (1.0, 260, 0, -120, 0)],
-    "orbit": [(0.0, -220, -80, -260, -10), (0.5, 0, 60, -520, 0), (1.0, 220, -80, -260, 10)],
-    "swoop": [(0.0, -260, -180, -180, -14), (0.45, 180, 90, -620, 10), (1.0, 0, 0, -120, 0)],
-    "handheld": [(0.0, 0, 0, -60, 0), (0.33, 28, -22, -95, -1.8), (0.66, -24, 18, -50, 1.5), (1.0, 0, 0, -60, 0)],
+# Waypoint tuple: (t_norm, x, y, z, roll_deg[, pitch_deg, yaw_deg, fov_deg])
+CAMERA_MOVE_PRESETS: Dict[str, List[Tuple[float, ...]]] = {
+    "dolly-in": [(0.0, 0, 0, 0, 0, 0, 0), (1.0, 0, 0, -520, 0, 0, 0)],
+    "dolly-out": [(0.0, 0, 0, -520, 0, 0, 0), (1.0, 0, 0, 0, 0, 0, 0)],
+    "crash-zoom": [(0.0, 0, 0, 0, 0, 0, 0, 45.0), (0.35, 0, 0, -780, -6, 2, -3, 52.0), (1.0, 0, 0, -420, 0, 0, 0, 45.0)],
+    "pan-left": [(0.0, 260, 0, -120, 0, 0, 6), (1.0, -260, 0, -120, 0, 0, -6)],
+    "pan-right": [(0.0, -260, 0, -120, 0, 0, -6), (1.0, 260, 0, -120, 0, 0, 6)],
+    "orbit": [(0.0, -180, -40, -180, -5, 3, -12), (0.5, 0, 30, -340, 0, -2, 0), (1.0, 180, -40, -180, 5, 3, 12)],
+    "swoop": [(0.0, -180, -120, -140, -10, -8, -10), (0.45, 140, 70, -420, 8, 5, 8), (1.0, 0, 0, -100, 0, 0, 0)],
+    "handheld": [(0.0, 0, 0, -60, 0, 0, 0), (0.33, 28, -22, -95, -1.8, 1.2, -1.5), (0.66, -24, 18, -50, 1.5, -1.0, 1.2), (1.0, 0, 0, -60, 0, 0, 0)],
+    "vertigo": [(0.0, 0, 0, 80, 0, 0, 0, 34.0), (1.0, 0, 0, -380, 0, 0, 0, 60.0)],
+    "whip-left": [(0.0, 180, 0, -100, 4, 0, 12), (0.40, -180, 0, -140, -4, 0, -12), (1.0, -120, 0, -100, 0, 0, -6)],
+    "whip-right": [(0.0, -180, 0, -100, -4, 0, -12), (0.40, 180, 0, -140, 4, 0, 12), (1.0, 120, 0, -100, 0, 0, 6)],
+    "crane-up": [(0.0, 0, 140, -100, 0, 10, 0), (1.0, 0, -140, -240, 0, -12, 0)],
+    "dutch-push": [(0.0, -90, 60, -60, 0, 4, -8, 48.0), (1.0, 70, -30, -360, -10, -3, 8, 38.0)],
+    "rack-focus": [(0.0, -70, 0, -120, -1.5, 0, -3), (1.0, 70, 0, -220, 1.5, 0, 3)],
 }
 
 
+def _unpack_waypoint(wp: Tuple[float, ...]) -> Tuple[float, float, float, float, float, float, float, Optional[float]]:
+    t = float(wp[0])
+    x = float(wp[1]) if len(wp) > 1 else 0.0
+    y = float(wp[2]) if len(wp) > 2 else 0.0
+    z = float(wp[3]) if len(wp) > 3 else 0.0
+    r = float(wp[4]) if len(wp) > 4 else 0.0
+    pitch = float(wp[5]) if len(wp) > 5 else 0.0
+    yaw = float(wp[6]) if len(wp) > 6 else 0.0
+    fov_v = float(wp[7]) if len(wp) > 7 and wp[7] is not None else None
+    return (t, x, y, z, r, pitch, yaw, fov_v)
+
+
+def build_camera_sequence_waypoints(moves: List[str]) -> List[Tuple[float, ...]]:
+    """Combine multiple CAMERA_MOVE_PRESETS continuously across [0.0..1.0] using relative deltas so consecutive moves flow without teleport jumps."""
+    cleaned = [m.strip().lower() for m in moves if m.strip()]
+    if not cleaned:
+        raise ValueError("Provide at least one camera move in sequence.")
+    for m in cleaned:
+        if m not in CAMERA_MOVE_PRESETS:
+            raise ValueError(f"Unknown camera move '{m}'. Available: {', '.join(sorted(CAMERA_MOVE_PRESETS.keys()))}")
+    n = len(cleaned)
+    cur_x = cur_y = cur_z = cur_r = cur_p = cur_yw = 0.0
+    cur_fov: Optional[float] = None
+    out: List[Tuple[float, ...]] = [(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, None)]
+    for idx, m in enumerate(cleaned):
+        t_start = idx / n
+        t_span = 1.0 / n
+        seg_wps = [_unpack_waypoint(w) for w in CAMERA_MOVE_PRESETS[m]]
+        base = seg_wps[0]
+        if idx == 0 and base[7] is not None:
+            out[0] = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, base[7])
+            cur_fov = base[7]
+        for raw in seg_wps[1:]:
+            t_local, x, y, z, r, pitch, yaw, fov_v = raw
+            t_global = round(t_start + t_local * t_span, 5)
+            nx = cur_x + (x - base[1])
+            ny = cur_y + (y - base[2])
+            nz = cur_z + (z - base[3])
+            nr = cur_r + (r - base[4])
+            np_ = cur_p + (pitch - base[5])
+            nyw = cur_yw + (yaw - base[6])
+            nfov = fov_v if fov_v is not None else cur_fov
+            out.append((t_global, nx, ny, nz, nr, np_, nyw, nfov))
+        # Advance accumulated pose to end of this move
+        last = out[-1]
+        cur_x, cur_y, cur_z, cur_r, cur_p, cur_yw, cur_fov = last[1], last[2], last[3], last[4], last[5], last[6], last[7]
+    return out
+
+
 def build_camera3d_rig(
-    waypoints: List[Tuple[float, float, float, float, float]],
+    waypoints: List[Tuple[float, ...]],
     dur_sec: float = 10.0,
     width: int = 1080,
     height: int = 1080,
@@ -130,85 +186,147 @@ def build_camera3d_rig(
     with_shake_null: bool = True,
     with_focus_blur: bool = True,
     base_id: int = 200,
+    shake_mode: str = "subtle",
+    rack_focus: Optional[List[float]] = None,
 ) -> Dict[str, Any]:
-    """Generate a Multi-Null 3D Camera Dolly Rig XML (`<nullobj>` chain + optional shake Null + `<camera>`).
-
-    Each waypoint is `(t_norm, dx, dy, dz, rot_deg)`.
-    """
+    """Generate a Multi-Null 3D Camera Rig XML (`<nullobj>` chain with location/rotation/tilt + `<camera>` with optional FOV & rack-focus animation)."""
     if len(waypoints) < 2:
-        raise ValueError("Provide at least 2 waypoints: 't:x,y,z,rot;...'")
-    wps = sorted(waypoints, key=lambda x: x[0])
+        raise ValueError("Provide at least 2 waypoints: 't:x,y,z,rot[,pitch,yaw,fov];...'")
+    wps = sorted((_unpack_waypoint(w) for w in waypoints), key=lambda x: x[0])
     total_ms = int(round(dur_sec * 1000))
     kf = compute_keyflow_mirror(*KEYFLOW_PRESETS.get(preset.lower(), KEYFLOW_PRESETS["smooth"]))
+
+    smode = (shake_mode or ("subtle" if with_shake_null else "none")).strip().lower()
+    if not with_shake_null:
+        smode = "none"
 
     lines: List[str] = []
     cur_parent: Optional[int] = None
     next_id = base_id
 
-    # 1. Optional decoupled shake / ambient sway Null at root
-    if with_shake_null:
-        sid = next_id
-        next_id += 1
+    # 1. Root anchor Null (with optional shake mode: none | subtle | impact | handheld)
+    sid = next_id
+    next_id += 1
+    lines.append(f'<nullobj id="{sid}" label="Cam Root ({smode})" startTime="0" endTime="{total_ms}">')
+    lines.append(f'  <transform><location value="{width/2:.1f},{height/2:.1f},0.0"/></transform>')
+    if smode == "subtle":
         lines.extend([
-            f'<nullobj id="{sid}" label="Cam Ambient Shake" startTime="0" endTime="{total_ms}">',
-            f'  <transform><location value="{width/2:.1f},{height/2:.1f},0.0"/></transform>',
             '  <effect id="absent.swing">',
-            '    <property name="freq" type="float" value="0.95"/>',
-            '    <property name="a1" type="float" value="-1.1"/>',
-            '    <property name="a2" type="float" value="1.1"/>',
+            '    <property name="freq" type="float" value="0.65"/>',
+            '    <property name="a1" type="float" value="-0.6"/>',
+            '    <property name="a2" type="float" value="0.6"/>',
             '  </effect>',
             '  <effect id="absent.oscillate">',
-            '    <property name="angle" type="float" value="45.0"/>',
-            '    <property name="freq" type="float" value="1.1"/>',
-            '    <property name="mag" type="float" value="6.0"/>',
+            '    <property name="angle" type="float" value="35.0"/>',
+            '    <property name="freq" type="float" value="0.8"/>',
+            '    <property name="mag" type="float" value="4.0"/>',
             '  </effect>',
-            "</nullobj>",
         ])
-        cur_parent = sid
+    elif smode == "handheld":
+        lines.extend([
+            '  <effect id="absent.swing">',
+            '    <property name="freq" type="float" value="1.35"/>',
+            '    <property name="a1" type="float" value="-1.4"/>',
+            '    <property name="a2" type="float" value="1.4"/>',
+            '  </effect>',
+            '  <effect id="absent.oscillate">',
+            '    <property name="angle" type="float" value="62.0"/>',
+            '    <property name="freq" type="float" value="1.7"/>',
+            '    <property name="mag" type="float" value="11.0"/>',
+            '  </effect>',
+        ])
+    elif smode == "impact":
+        lines.extend([
+            '  <effect id="absent.oscillate">',
+            '    <property name="angle" type="float" value="90.0"/>',
+            '    <property name="freq" type="float" value="9.0"/>',
+            '    <property name="mag" type="float">',
+            '      <kf t="0.000000" v="26.0"/>',
+            f'      <kf t="0.120000" v="0.0" {kf["arriveAttr"]}/>',
+            '      <kf t="1.000000" v="0.0"/>',
+            '    </property>',
+            '  </effect>',
+        ])
+    lines.append("</nullobj>")
+    cur_parent = sid
 
-    # 2. Additive Chained Dolly Nulls (1 Null per segment so motions overlap smoothly!)
+    # 2. Additive Chained Camera Move Nulls (1 Null per segment, easing on destination kf[1])
+    sx_canvas = width / 1080.0
+    sy_canvas = height / 1080.0
     for idx in range(len(wps) - 1):
-        t0, x0, y0, z0, r0 = wps[idx]
-        t1, x1, y1, z1, r1 = wps[idx + 1]
+        t0, x0, y0, z0, r0, p0, yw0, _ = wps[idx]
+        t1, x1, y1, z1, r1, p1, yw1, _ = wps[idx + 1]
+        x0, x1 = x0 * sx_canvas, x1 * sx_canvas
+        y0, y1 = y0 * sy_canvas, y1 * sy_canvas
         st = int(round(t0 * total_ms))
         et = max(st + 100, int(round(t1 * total_ms)))
         nid = next_id
         next_id += 1
         p_attr = f' parent="{cur_parent}"' if cur_parent is not None else ""
-        dx, dy, dz, dr = x1 - x0, y1 - y0, z1 - z0, r1 - r0
-        ease_attr = kf["arriveAttr"] if idx % 2 == 0 else kf["departAttr"]
+        dx, dy, dz = x1 - x0, y1 - y0, z1 - z0
+        dr, dp, dyw = r1 - r0, p1 - p0, yw1 - yw0
+        # Decelerate cleanly into each segment's resting pose (arriveAttr = ease-out, avoids hard stops)
+        ease_attr = kf["arriveAttr"]
+        end_u = min(1.0, (et - st) / max(1.0, total_ms - st))
+
+        init_x, init_y, init_z = (x0, y0, z0) if idx == 0 else (0.0, 0.0, 0.0)
+        end_x, end_y, end_z = init_x + dx, init_y + dy, init_z + dz
+        init_r = r0 if idx == 0 else 0.0
+        end_r = init_r + dr
+        init_p, init_yw = (p0, yw0) if idx == 0 else (0.0, 0.0)
+        end_p, end_yw = init_p + dp, init_yw + dyw
 
         lines.append(f'<nullobj id="{nid}"{p_attr} label="Cam Move {idx + 1}" startTime="{st}" endTime="{total_ms}">')
         lines.append("  <transform>")
-        if abs(dx) > 0.01 or abs(dy) > 0.01 or abs(dz) > 0.01:
-            end_u = min(1.0, (et - st) / max(1.0, total_ms - st))
+        if abs(dx) > 0.01 or abs(dy) > 0.01 or abs(dz) > 0.01 or (idx == 0 and (abs(init_x) > 0.01 or abs(init_y) > 0.01 or abs(init_z) > 0.01)):
             lines.append("    <location>")
-            lines.append(f'      <kf t="0.000000" v="0.0,0.0,0.0" {ease_attr}/>')
-            lines.append(f'      <kf t="{end_u:.6f}" v="{dx:.2f},{dy:.2f},{dz:.2f}"/>')
+            lines.append(f'      <kf t="0.000000" v="{init_x:.2f},{init_y:.2f},{init_z:.2f}"/>')
+            lines.append(f'      <kf t="{end_u:.6f}" v="{end_x:.2f},{end_y:.2f},{end_z:.2f}" {ease_attr}/>')
             lines.append("    </location>")
-        if abs(dr) > 0.01:
-            end_u = min(1.0, (et - st) / max(1.0, total_ms - st))
+        if abs(dr) > 0.01 or (idx == 0 and abs(init_r) > 0.01):
             lines.append("    <rotation>")
-            lines.append(f'      <kf t="0.000000" v="0.0" {ease_attr}/>')
-            lines.append(f'      <kf t="{end_u:.6f}" v="{dr:.2f}"/>')
+            lines.append(f'      <kf t="0.000000" v="{init_r:.2f}"/>')
+            lines.append(f'      <kf t="{end_u:.6f}" v="{end_r:.2f}" {ease_attr}/>')
             lines.append("    </rotation>")
+        if abs(dp) > 0.01 or abs(dyw) > 0.01 or (idx == 0 and (abs(init_p) > 0.01 or abs(init_yw) > 0.01)):
+            lines.append("    <tilt>")
+            lines.append(f'      <kf t="0.000000" v="{init_p:.2f},{init_yw:.2f}"/>')
+            lines.append(f'      <kf t="{end_u:.6f}" v="{end_p:.2f},{end_yw:.2f}" {ease_attr}/>')
+            lines.append("    </tilt>")
         lines.append("  </transform>")
         lines.append("</nullobj>")
         cur_parent = nid
 
-    # 3. 3D Camera attached to end of Null chain
+    # 3. 3D Camera attached to end of Null chain (supports animated <fov> and rack-focus <distance>)
     cam_id = next_id
     p_attr = f' parent="{cur_parent}"' if cur_parent is not None else ""
     lines.append(f'<camera id="{cam_id}"{p_attr} label="Camera 3D" startTime="0" endTime="{total_ms}" type="perspective">')
-    lines.append(f'  <fov value="{fov:.2f}"/>')
-    if with_focus_blur:
-        lines.extend([
-            '  <focus-blur enabled="true">',
-            '    <strength value="0.18"/>',
-            '    <depth-of-field value="320.0"/>',
-            f'    <distance value="{abs(camera_z):.1f}"/>',
-            "  </focus-blur>",
-        ])
+
+    fov_pts = [(w[0], w[7] if w[7] is not None else fov) for w in wps]
+    if any(abs(fv - fov_pts[0][1]) > 0.05 for _, fv in fov_pts):
+        lines.append("  <fov>")
+        for k_i, (ft, fv) in enumerate(fov_pts):
+            e_part = f' {kf["arriveAttr"]}' if k_i > 0 else ""
+            lines.append(f'    <kf t="{ft:.6f}" v="{fv:.2f}"{e_part}/>')
+        lines.append("  </fov>")
+    else:
+        lines.append(f'  <fov value="{fov_pts[0][1]:.2f}"/>')
+
+    if with_focus_blur or rack_focus:
+        lines.append('  <focus-blur enabled="true">')
+        lines.append('    <strength value="0.22"/>')
+        lines.append('    <depth-of-field value="280.0"/>')
+        if rack_focus and len(rack_focus) >= 2:
+            lines.append("    <distance>")
+            for r_i, dist_v in enumerate(rack_focus):
+                rt = r_i / max(1, len(rack_focus) - 1)
+                e_part = f' {kf["arriveAttr"]}' if r_i > 0 else ""
+                lines.append(f'      <kf t="{rt:.6f}" v="{float(dist_v):.1f}"{e_part}/>')
+            lines.append("    </distance>")
+        else:
+            lines.append(f'    <distance value="{abs(camera_z):.1f}"/>')
+        lines.append("  </focus-blur>")
+
     lines.append(f'  <transform><location value="0.0,0.0,{camera_z:.1f}"/></transform>')
     lines.append("</camera>")
 
@@ -216,6 +334,9 @@ def build_camera3d_rig(
         "type": "camera3d",
         "nullCount": cam_id - base_id,
         "cameraId": cam_id,
+        "shakeMode": smode,
+        "hasFovAnimation": any(abs(fv - fov_pts[0][1]) > 0.05 for _, fv in fov_pts),
+        "hasRackFocus": bool(rack_focus and len(rack_focus) >= 2),
         "xml": "\n".join(lines),
     }
 
@@ -271,14 +392,14 @@ def build_velocity_rig(
             f'<nullobj id="{nid}" parent="{master_id}" label="Beat Null {idx + 1}" startTime="{st}" endTime="{et}">',
             "  <transform>",
             "    <scale>",
-            f'      <kf t="0.000000" v="{s0}" {kf["arriveAttr"]}/>',
-            f'      <kf t="0.480000" v="{sm}" {kf["departAttr"]}/>',
-            f'      <kf t="1.000000" v="{s1}"/>',
+            f'      <kf t="0.000000" v="{s0}"/>',
+            f'      <kf t="0.480000" v="{sm}" {kf["arriveAttr"]}/>',
+            f'      <kf t="1.000000" v="{s1}" {kf["departAttr"]}/>',
             "    </scale>",
             "    <rotation>",
-            f'      <kf t="0.000000" v="{rot[0]:.1f}" {kf["arriveAttr"]}/>',
-            f'      <kf t="0.480000" v="{rot[1]:.1f}" {kf["departAttr"]}/>',
-            f'      <kf t="1.000000" v="{rot[2]:.1f}"/>',
+            f'      <kf t="0.000000" v="{rot[0]:.1f}"/>',
+            f'      <kf t="0.480000" v="{rot[1]:.1f}" {kf["arriveAttr"]}/>',
+            f'      <kf t="1.000000" v="{rot[2]:.1f}" {kf["departAttr"]}/>',
             "    </rotation>",
             "  </transform>",
             "</nullobj>",
@@ -491,9 +612,9 @@ def build_shape_morph_xml(
         (inb_x, inb_y), (outb_x, outb_y) = h_b[i]
         lines.extend([
             "    <knot>",
-            f'      <p{loop_attr}><kf t="0.000000" v="{ax:.2f},{ay:.2f}" {ease_attr}/><kf t="1.000000" v="{bx:.2f},{by:.2f}"/></p>',
-            f'      <in{loop_attr}><kf t="0.000000" v="{ina_x:.2f},{ina_y:.2f}" {ease_attr}/><kf t="1.000000" v="{inb_x:.2f},{inb_y:.2f}"/></in>',
-            f'      <out{loop_attr}><kf t="0.000000" v="{outa_x:.2f},{outa_y:.2f}" {ease_attr}/><kf t="1.000000" v="{outb_x:.2f},{outb_y:.2f}"/></out>',
+            f'      <p{loop_attr}><kf t="0.000000" v="{ax:.2f},{ay:.2f}"/><kf t="1.000000" v="{bx:.2f},{by:.2f}" {ease_attr}/></p>',
+            f'      <in{loop_attr}><kf t="0.000000" v="{ina_x:.2f},{ina_y:.2f}"/><kf t="1.000000" v="{inb_x:.2f},{inb_y:.2f}" {ease_attr}/></in>',
+            f'      <out{loop_attr}><kf t="0.000000" v="{outa_x:.2f},{outa_y:.2f}"/><kf t="1.000000" v="{outb_x:.2f},{outb_y:.2f}" {ease_attr}/></out>',
             "    </knot>",
         ])
     lines.extend(["  </path>", "</shape>"])

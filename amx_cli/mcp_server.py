@@ -72,6 +72,7 @@ from .migrate import export_to_alight_motion, migrate_xml_file
 from .motion_gen import (
     CAMERA_MOVE_PRESETS,
     build_camera3d_rig,
+    build_camera_sequence_waypoints,
     build_dual_phase_xml,
     build_path_follow_xml,
     build_shape_morph_xml,
@@ -650,10 +651,13 @@ TOOLS: List[Dict[str, Any]] = [
                 "width": {"type": "integer", "default": 1080},
                 "height": {"type": "integer", "default": 1080},
                 "preset": {"type": "string", "default": "smooth"},
-                "move": {"type": "string", "enum": sorted(CAMERA_MOVE_PRESETS.keys()), "description": "Quick 3D camera movement preset (dolly-in, dolly-out, crash-zoom, orbit, pan-left, pan-right, swoop, handheld)"},
-                "waypoints": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}},
+                "move": {"type": "string", "enum": sorted(CAMERA_MOVE_PRESETS.keys()), "description": "Single 3D camera move preset (14 built-in: dolly-in/out, crash-zoom, vertigo, orbit, whip-left/right, crane-up, dutch-push, rack-focus, swoop, pan-left/right, handheld)"},
+                "sequence": {"type": "array", "items": {"type": "string", "enum": sorted(CAMERA_MOVE_PRESETS.keys())}, "description": "Multi-shot camera move sequence chained across the timeline (e.g. ['crane-up', 'whip-right', 'vertigo', 'orbit'])"},
+                "waypoints": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}, "description": "Custom waypoints [t, x, y, z, roll, pitch?, yaw?, fov?]"},
                 "fov": {"type": "number", "default": 45.0},
                 "camera_z": {"type": "number", "default": -1250.0},
+                "shake_mode": {"type": "string", "enum": ["none", "subtle", "impact", "handheld"], "default": "subtle"},
+                "rack_focus": {"type": "array", "items": {"type": "number"}, "description": "Optional focus-blur distance keyframes (e.g. [900, 1250, 1650])"},
                 "with_shake": {"type": "boolean", "default": True},
                 "with_focus_blur": {"type": "boolean", "default": True},
                 "base_id": {"type": "integer", "default": 200},
@@ -1532,25 +1536,38 @@ def _call_tool(name: str, args: Dict[str, Any]) -> Any:
     if name == "amx_build_rig":
         rtype = str(args.get("type", "camera3d"))
         if rtype == "camera3d":
-            if args.get("move"):
+            rack_vals = [float(x) for x in args["rack_focus"]] if args.get("rack_focus") else None
+            cam_z = float(args.get("camera_z", -1250.0))
+            if args.get("sequence"):
+                seq_moves = [str(m) for m in args["sequence"]]
+                wps = build_camera_sequence_waypoints(seq_moves)
+                if "rack-focus" in [m.lower() for m in seq_moves] and not rack_vals:
+                    rack_vals = [abs(cam_z) - 320.0, abs(cam_z), abs(cam_z) + 340.0]
+            elif args.get("move"):
                 mk = str(args["move"]).lower()
                 if mk not in CAMERA_MOVE_PRESETS:
-                    raise ValueError(f"Unknown camera move '{mk}'. Available: {', '.join(CAMERA_MOVE_PRESETS.keys())}")
+                    raise ValueError(f"Unknown camera move '{mk}'. Available: {', '.join(sorted(CAMERA_MOVE_PRESETS.keys()))}")
                 wps = list(CAMERA_MOVE_PRESETS[mk])
+                if mk == "rack-focus" and not rack_vals:
+                    rack_vals = [abs(cam_z) - 320.0, abs(cam_z), abs(cam_z) + 340.0]
             else:
-                raw_wps = args.get("waypoints") or [[0, 0, 0, 0, 0], [0.35, 220, -120, -650, -14], [0.7, -180, 90, 420, 12], [1.0, 0, 0, 0, 0]]
-                wps = [(float(w[0]), float(w[1]), float(w[2]), float(w[3]), float(w[4]) if len(w) > 4 else 0.0) for w in raw_wps]
+                raw_wps = args.get("waypoints") or [[0, 0, 0, 0, 0, 0, 0], [0.35, 220, -120, -650, -10, 5, -10], [0.7, -180, 90, 420, 8, -4, 10], [1.0, 0, 0, 0, 0, 0, 0]]
+                wps = [tuple(float(v) for v in w) for w in raw_wps]
+            with_sh = bool(args.get("with_shake", True))
+            smode = str(args.get("shake_mode", "subtle" if with_sh else "none"))
             return build_camera3d_rig(
                 wps,
                 dur_sec=float(args.get("dur", 10.0)),
                 width=int(args.get("width", 1080)),
                 height=int(args.get("height", 1080)),
                 fov=float(args.get("fov", 45.0)),
-                camera_z=float(args.get("camera_z", -1250.0)),
+                camera_z=cam_z,
                 preset=str(args.get("preset", "smooth")),
-                with_shake_null=bool(args.get("with_shake", True)),
+                with_shake_null=with_sh and smode != "none",
                 with_focus_blur=bool(args.get("with_focus_blur", True)),
                 base_id=int(args.get("base_id", 200)),
+                shake_mode=smode,
+                rack_focus=rack_vals,
             )
         beats = [float(b) for b in (args.get("beats_ms") or [0, 500, 1000, 1500, 2000])]
         return build_velocity_rig(

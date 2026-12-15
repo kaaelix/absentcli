@@ -159,17 +159,17 @@ Separating global sway, transition motion, and clip framing across parented `<nu
 ### Velocity Null Rig (`--type velocity`)
 Creates a 2-level hierarchy: a master sway/drift Null parenting per-beat or per-clip motion Nulls, which parent the visual layers.
 
-### 3D Camera Dolly Rig (`--type camera3d`)
-Creates a parent `<nullobj>` driving 3D `location (x, y, z)` and `rotation`, attached to a `<camera type="perspective">` with optional `<focus-blur>` depth of field and shake.
+### 3D Camera Rig (`--type camera3d`)
+Creates a chained `<nullobj>` rig driving 3D `location (x, y, z)`, `rotation` (roll), and `<tilt>` (pitch/yaw) with destination-keyframe Keyflow easing, attached to a `<camera type="perspective">` with optional animated `<fov>`, `<focus-blur>` rack focus, and `--shake` mode (`none|subtle|impact|handheld`).
 
-All 8 camera move presets (`--move`):
-`dolly-in`, `dolly-out`, `crash-zoom`, `pan-left`, `pan-right`, `orbit`, `swoop`, `handheld`.
+All 14 camera move presets (`--move` or chained via `--sequence`):
+`dolly-in`, `dolly-out`, `crash-zoom`, `pan-left`, `pan-right`, `orbit`, `swoop`, `handheld`, `vertigo`, `whip-left`, `whip-right`, `crane-up`, `dutch-push`, `rack-focus`.
 
 ```bash
-amx rig --type camera3d --dur 8.0 --width 1080 --height 1080 --move dolly-in --preset smooth --fov 45 --camera-z -1250 -o cam_rig.xml
+amx rig --type camera3d --dur 8.0 --width 1080 --height 1080 --sequence "crane-up,whip-right,vertigo,orbit" --shake impact -o cam_rig.xml
 ```
 
-Custom 3D waypoints: `--waypoints "0:540,540,0;0.5:540,540,-600;1:540,540,200"`.
+Custom 3D waypoints: `--waypoints "t:x,y,z,roll[,pitch,yaw,fov];..."`.
 MCP equivalent: `amx_build_rig`.
 
 ### Parenting, Weights, and Auto-Orient

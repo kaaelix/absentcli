@@ -75,6 +75,7 @@ from .motion_gen import (
     CAMERA_MOVE_PRESETS,
     MORPH_SHAPES,
     build_camera3d_rig,
+    build_camera_sequence_waypoints,
     build_dual_phase_xml,
     build_path_follow_xml,
     build_shape_morph_xml,
@@ -2117,14 +2118,24 @@ def cmd_speedramp(args: argparse.Namespace) -> int:
 
 def cmd_rig(args: argparse.Namespace) -> int:
     if args.type == "camera3d":
-        if getattr(args, "move", None):
+        rack_vals: Optional[List[float]] = None
+        if getattr(args, "rack_focus", None):
+            rack_vals = [float(x.strip()) for x in args.rack_focus.split(",") if x.strip()]
+        if getattr(args, "sequence", None):
+            seq_moves = [m.strip() for m in args.sequence.split(",") if m.strip()]
+            wps = build_camera_sequence_waypoints(seq_moves)
+            if "rack-focus" in [m.lower() for m in seq_moves] and not rack_vals:
+                rack_vals = [abs(args.camera_z) - 320.0, abs(args.camera_z), abs(args.camera_z) + 340.0]
+        elif getattr(args, "move", None):
             mk = args.move.lower()
             if mk not in CAMERA_MOVE_PRESETS:
-                raise ValueError(f"Unknown camera move '{args.move}'. Available: {', '.join(CAMERA_MOVE_PRESETS.keys())}")
+                raise ValueError(f"Unknown camera move '{args.move}'. Available: {', '.join(sorted(CAMERA_MOVE_PRESETS.keys()))}")
             wps = list(CAMERA_MOVE_PRESETS[mk])
+            if mk == "rack-focus" and not rack_vals:
+                rack_vals = [abs(args.camera_z) - 320.0, abs(args.camera_z), abs(args.camera_z) + 340.0]
         else:
             wps = []
-            raw_wp = args.waypoints or "0:0,0,0,0;0.35:220,-120,-650,-14;0.7:-180,90,420,12;1.0:0,0,0,0"
+            raw_wp = args.waypoints or "0:0,0,0,0,0,0;0.35:220,-120,-650,-10,5,-10;0.7:-180,90,420,8,-4,10;1.0:0,0,0,0,0,0"
             for seg in raw_wp.split(";"):
                 seg = seg.strip()
                 if not seg:
@@ -2133,7 +2144,8 @@ def cmd_rig(args: argparse.Namespace) -> int:
                 nums = [float(x.strip()) for x in vals_s.split(",")]
                 while len(nums) < 4:
                     nums.append(0.0)
-                wps.append((float(t_s), nums[0], nums[1], nums[2], nums[3]))
+                wps.append((float(t_s), *nums))
+        shake_mode = "none" if args.no_shake else (getattr(args, "shake", None) or "subtle")
         res = build_camera3d_rig(
             wps,
             dur_sec=args.dur,
@@ -2142,9 +2154,11 @@ def cmd_rig(args: argparse.Namespace) -> int:
             fov=args.fov,
             camera_z=args.camera_z,
             preset=args.preset,
-            with_shake_null=not args.no_shake,
+            with_shake_null=not args.no_shake and shake_mode != "none",
             with_focus_blur=not args.no_focus_blur,
             base_id=args.base_id,
+            shake_mode=shake_mode,
+            rack_focus=rack_vals,
         )
     else:
         beats_ms: List[float] = []
@@ -2835,10 +2849,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--width", type=int, default=1080)
     p.add_argument("--height", type=int, default=1080)
     p.add_argument("--preset", default="smooth", help="Keyflow preset name")
-    p.add_argument("--move", choices=sorted(CAMERA_MOVE_PRESETS.keys()), default=None, help="Quick Camera Move preset (dolly-in, dolly-out, crash-zoom, orbit, pan-left, pan-right, swoop, handheld)")
-    p.add_argument("--waypoints", default=None, help="For camera3d: 't:x,y,z,rot;...'")
+    p.add_argument("--move", choices=sorted(CAMERA_MOVE_PRESETS.keys()), default=None, help="Single 3D camera move preset (14 built-in: dolly-in/out, crash-zoom, vertigo, orbit, whip-left/right, crane-up, dutch-push, rack-focus, swoop, pan-left/right, handheld)")
+    p.add_argument("--sequence", default=None, help="Comma-separated multi-shot camera sequence across the timeline (e.g. 'crane-up,whip-right,vertigo,orbit')")
+    p.add_argument("--waypoints", default=None, help="For camera3d: 't:x,y,z,rot[,pitch,yaw,fov];...'")
     p.add_argument("--fov", type=float, default=45.0)
     p.add_argument("--camera-z", type=float, default=-1250.0)
+    p.add_argument("--shake", choices=["none", "subtle", "impact", "handheld"], default="subtle", help="Camera shake profile (default: subtle)")
+    p.add_argument("--rack-focus", default=None, help="Comma-separated focus distances for animated rack-focus blur (e.g. '900,1250,1650')")
     p.add_argument("--no-shake", action="store_true")
     p.add_argument("--no-focus-blur", action="store_true")
     p.add_argument("--beats-json", default=None, help="For velocity: JSON from `amx beats`")
