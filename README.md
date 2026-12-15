@@ -53,10 +53,11 @@ cd absentcli
 
 ## Usage
 
-Run `amx --help` for all 58 commands, or `amx <command> --help` for flags.
+Run `amx --help` for all 59 commands, or `amx <command> --help` for flags.
 
 ```bash
 amx create ./proj --res tiktok --fps 60 --dur 12 --media-dir ./clips --audio track.wav
+amx batch ./proj/scene.xml ops.json -o ./proj/scene.xml
 amx validate ./proj/scene.xml --media-dir ./proj/assets
 amx audit ./proj/scene.xml --media-dir ./proj/assets --visual -o qa.png --guides tiktok
 amx still ./proj/scene.xml --time 3.0 -o preview.png --media-dir ./proj/assets

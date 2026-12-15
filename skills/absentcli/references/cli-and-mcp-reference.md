@@ -1,4 +1,4 @@
-# Complete `absentcli` CLI (58 Commands) and MCP (60 Tools) Reference
+# Complete `absentcli` CLI (59 Commands) and MCP (60 Tools) Reference
 
 Global binary: `amx` (Linux/macOS `/usr/local/bin/amx`, Windows `amx.cmd` / `python -m amx_cli`).
 Start the stdio MCP server with `amx mcp`.
@@ -23,7 +23,7 @@ Start the stdio MCP server with `amx mcp`.
 | CLI command | MCP tool | Function and key flags |
 | :--- | :--- | :--- |
 | `amx layer <action> <scene.xml>` | `amx_layer_ops` | 23 actions: `list`, `inspect`, `add`, `add-fx`, `add-audio-fx`, `set`, `set-kf`, `split`, `duplicate`, `copy-fx`, `copy-style`, `parent`, `parent-weight`, `auto-orient`, `loop`, `motion`, `flip`, `fit`, `crop`, `trim`, `reorder`, `flags`, `delete`. |
-| *(MCP only)* | `amx_batch_layer_ops` | Run multiple `amx_layer_ops` / `amx_group_layers` actions sequentially in one MCP call. Use `"$prev"` as `id` or `parent_id` to chain onto the previously created layer ID. |
+| `amx batch <scene.xml> <ops.json\|->` | `amx_batch_layer_ops` | Execute many declarative layer/group/caption/rig/keyflow XML operations in one validated call (all 23 layer ops + `group`/`ungroup` + `set-kfs` + `dual-phase` + `add-captions` bulk kinetic typography + `add-rig`, plus `save_as` variables and `$prev`/`$<var>` references). Replaces ad-hoc Python XML builders. |
 | `amx group <scene.xml>` | `amx_group_layers` | Wrap `--ids 1,2,3` into an `<embedScene>` (plain, `--mask`, or `--exclude`), or `--ungroup <id>`. |
 | `amx morph <shape_a> <shape_b>` | `amx_morph_shapes` | Generate `<knot>` keyframed vector morph XML between 10 built-in shapes (`--dur`, `--knots`, `--keyflow`, `--pingpong`). |
 | `amx element <action>` | `amx_element` | Actions: `list`, `save`, `insert`, `delete` reusable XML layer/group templates. |

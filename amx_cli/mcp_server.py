@@ -85,6 +85,7 @@ from .scene_ops import (
     AUDIO_FX_DEFAULTS,
     CREATE_RES_PRESETS,
     MOTION_PRESETS,
+    apply_batch_ops,
     add_audio_effect_to_layer,
     add_effect_to_layer,
     add_layer,
@@ -1108,7 +1109,7 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "amx_batch_layer_ops",
-        "description": "Execute multiple layer/group XML operations sequentially in ONE MCP call (supports all amx_layer_ops actions + 'group'/'ungroup', and '$prev' placeholder to reference the most recently created layer/group ID).",
+        "description": "Execute many declarative layer/group/caption/rig/keyflow XML operations in ONE validated call (supports all 23 layer ops + 'group'/'ungroup' + 'set-kfs' + 'dual-phase' + 'add-captions' bulk kinetic typography + 'add-rig', plus 'save_as' variables and '$prev'/'$<var>' references). Prefer this over ad-hoc Python XML builders.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1117,7 +1118,7 @@ TOOLS: List[Dict[str, Any]] = [
                 "ops": {
                     "type": "array",
                     "items": {"type": "object"},
-                    "description": "Ordered list of layer/group ops, e.g. [{'action':'add','kind':'text','text':'HI'},{'action':'add-fx','id':'$prev','effect':'glow'},{'action':'motion','id':'$prev','preset':'pop-in'}]",
+                    "description": "Ordered list of ops, e.g. [{'action':'add','kind':'null','save_as':'rig'},{'action':'add-captions','parent_id':'$rig','items':[...]},{'action':'add-rig','rig_type':'camera3d','sequence':['crane-up','vertigo']}]",
                 },
             },
             "required": ["scene", "ops"],
@@ -1902,46 +1903,10 @@ def _call_tool(name: str, args: Dict[str, Any]) -> Any:
             )
         raise ValueError(f"Unknown layer action: {act}")
     if name == "amx_batch_layer_ops":
-        sc_cur = str(args["scene"])
-        out_final = str(args.get("out") or sc_cur)
+        sc_cur = Path(args["scene"])
+        out_final = Path(args.get("out") or sc_cur)
         ops = args.get("ops") or []
-        if not isinstance(ops, list) or not ops:
-            raise ValueError("amx_batch_layer_ops requires a non-empty 'ops' list.")
-        results: List[Any] = []
-        last_id: Any = None
-
-        def _resolve_ref(val: Any) -> Any:
-            if isinstance(val, str) and val in ("$prev", "$last_id"):
-                if last_id is None:
-                    raise ValueError(f"Cannot resolve '{val}': no previous layer/group ID created in batch.")
-                return last_id
-            if isinstance(val, list):
-                return [_resolve_ref(x) for x in val]
-            return val
-
-        for idx_op, raw_op in enumerate(ops):
-            op = dict(raw_op)
-            for rk in ("id", "parent_id", "ungroup_id", "to_ids", "layer_ids"):
-                if rk in op:
-                    op[rk] = _resolve_ref(op[rk])
-            cur_in = sc_cur if idx_op == 0 else out_final
-            op["scene"] = cur_in
-            op["out"] = out_final
-            act_op = str(op.get("action", "")).strip().lower()
-            if act_op == "group":
-                r = _call_tool("amx_group_layers", op)
-            elif act_op == "ungroup":
-                op["ungroup_id"] = op.get("ungroup_id", op.get("id"))
-                r = _call_tool("amx_group_layers", op)
-            else:
-                r = _call_tool("amx_layer_ops", op)
-            if isinstance(r, dict):
-                for id_key in ("id", "newId", "groupId", "rightId"):
-                    if id_key in r and isinstance(r[id_key], int):
-                        last_id = r[id_key]
-                        break
-            results.append(r)
-        return {"ok": True, "scene": out_final, "opsExecuted": len(results), "lastId": last_id, "results": results}
+        return apply_batch_ops(sc_cur, out_final, ops)
     if name == "amx_element":
         act = str(args["action"])
         if act == "list":

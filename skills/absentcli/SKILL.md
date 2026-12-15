@@ -10,7 +10,7 @@ description: >-
 
 # `absentcli` Technical Manual
 
-`absentcli` wraps AbsentMotion's C++20 + Skia rendering engine (`amx_render`) with 58 CLI commands and 60 MCP tools. Every render runs natively headless without a browser.
+`absentcli` wraps AbsentMotion's C++20 + Skia rendering engine (`amx_render`) with 59 CLI commands and 60 MCP tools. Every render runs natively headless without a browser.
 
 Read the specialized reference files before writing complex XML or choosing parameters:
 
@@ -23,7 +23,7 @@ Read the specialized reference files before writing complex XML or choosing para
 - [Pro Editor Patterns and Study Recipes](./references/pro-edit-patterns.md)
 - [3D Scenes, Cameras, Lights, Models, and 3D Effects](./references/3d-camera-and-models.md)
 - [XML Schema, Layers, Styles, Shapes, and Audio](./references/xml-schema-and-layers.md)
-- [Complete CLI (58 Commands) and MCP (60 Tools) Reference](./references/cli-and-mcp-reference.md)
+- [Complete CLI (59 Commands) and MCP (60 Tools) Reference](./references/cli-and-mcp-reference.md)
 - [Study Example XML 1: Velocity Edit + 3-Layer CC + Exclude Shutter](./examples/velocity_edit_study.xml)
 - [Study Example XML 2: Chained 3D Camera + Multi-Null Z-Dolly + Kinetic Typography](./examples/camera3d_kinetic_study.xml)
 
@@ -73,6 +73,10 @@ You must follow these constraints on every scene:
 4. **Do not paste raw `com.alightcreative.*` IDs into new XML.** If importing legacy Alight Motion XML, run `amx migrate <in.xml> -o <out.xml>` first so all 330 official mappings convert to `absent.*`.
 5. **External `.abmfx` effect packs** require bundling via `amx pack-load <pack.abmfx> -o extra.txt` and passing `--extra-effects extra.txt` at render time. Without `--extra-effects`, only the 251 built-in effects exist.
 6. **Always run `amx validate <scene.xml> --media-dir <assets_dir>`** after editing XML and before rendering.
+7. **`amx`-First Rule (No Ad-Hoc Python XML Builders):** Never write custom Python/Pillow/FFmpeg scripts to concatenate raw XML strings, detect beats, trace SVGs, convert fonts, extract palettes, mix audio, or hand-patch `.amproj` ZIPs when `amx` already provides the tool.
+   - For small edits (1-5 changes): use `amx layer` / `amx_layer_ops`.
+   - For bulk scenes (10-200+ layers, kinetic lyrics, multi-beat cuts): write a declarative JSON ops file and run **`amx batch scene.xml ops.json -o scene.xml`** (or MCP `amx_batch_layer_ops`), using `add-captions`, `add-rig`, `dual-phase`, `set-kfs`, `"save_as"`, and `"$prev"`/`"$var"` references. `amx batch` enforces valid effect IDs, `fillType="color"`, and destination-keyframe easing (`kf[i+1]`) automatically.
+   - Never hand-patch `.amproj` archives or font URIs with Python; always use `amx pack-project` (and confirm `amx --help` is up-to-date if a machine has an older install).
 
 ## 3. Verified Engine Mechanics and Pitfalls
 
@@ -114,15 +118,19 @@ amx create ./my_project --res square --fps 30 --dur 15 --media-dir ./raw_photos 
 amx validate ./my_project/scene.xml --media-dir ./my_project/assets
 ```
 
-### Edit Layers Without Hand-Writing Raw XML
-Use `amx layer` (23 actions) or batch multiple steps in one MCP call with `amx_batch_layer_ops` (referencing the previous created layer with `"$prev"`):
+### Edit Layers or Build 100+ Layer Scenes Without Hand-Writing Raw XML
+Use `amx layer` (23 actions) for single changes, or **`amx batch`** (CLI) / **`amx_batch_layer_ops`** (MCP) for bulk declarative scene construction (supports `"save_as": "rig"`, `"$rig"` / `"$prev"` refs, `add-captions`, `add-rig`, `dual-phase`, `set-kfs`, and `group`):
 
 ```bash
+# Single edits
 amx layer list ./my_project/scene.xml
 amx layer add ./my_project/scene.xml -o ./my_project/scene.xml --kind text --text "HELLO" --font-size 24 --start-ms 0 --end-ms 3000
 amx layer add-fx ./my_project/scene.xml -o ./my_project/scene.xml --id 101 --effect absent.radialblur --params center=0.5,0.5,zoom=0.25,adaptive=true,style=1
-amx layer set-kf ./my_project/scene.xml -o ./my_project/scene.xml --id 101 --prop scale --t 0.0 --value 1.15,1.15 --easing "cubicBezier 0.0 0.58 0.31 1.0"
+amx layer set-kf ./my_project/scene.xml -o ./my_project/scene.xml --id 101 --prop scale --t 0.5 --value 1.15,1.15 --easing "cubicBezier 0.0 0.58 0.31 1.0"
 amx layer add-audio-fx ./my_project/scene.xml -o ./my_project/scene.xml --id 900 --effect bassboost --params amount=6,freq=110
+
+# Bulk declarative build (50-200+ layers in one validated command, zero raw XML)
+amx batch ./my_project/scene.xml ops.json -o ./my_project/scene.xml
 ```
 
 ### Closed-Loop Full-Timeline Audit, Motion Kinematics, and Visual QA Before Final Render

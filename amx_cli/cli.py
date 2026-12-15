@@ -88,6 +88,7 @@ from .scene_ops import (
     AUDIO_FX_DEFAULTS,
     CREATE_RES_PRESETS,
     MOTION_PRESETS,
+    apply_batch_ops,
     add_audio_effect_to_layer,
     add_effect_to_layer,
     add_layer,
@@ -2250,6 +2251,26 @@ def cmd_update(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_batch(args: argparse.Namespace) -> int:
+    if args.ops == "-":
+        raw = sys.stdin.read()
+    else:
+        raw = Path(args.ops).read_text(encoding="utf-8")
+    payload = json.loads(raw)
+    ops = payload.get("ops", payload) if isinstance(payload, dict) else payload
+    if not isinstance(ops, list) or not ops:
+        raise ValueError("Batch JSON must be a non-empty list of op objects or {\"ops\": [...]}.")
+    scene_p = Path(args.scene)
+    out_p = Path(args.out) if args.out else scene_p
+    res = apply_batch_ops(scene_p, out_p, ops)
+    if args.json:
+        print(json.dumps(res, indent=2))
+    else:
+        vars_tag = f", vars={res['savedVars']}" if res.get("savedVars") else ""
+        print(f"Batch complete: {res['opsExecuted']} op(s) applied -> {res['scene']} (lastId={res['lastId']}{vars_tag})")
+    return 0
+
+
 def cmd_mcp(_args: argparse.Namespace) -> int:
     from .mcp_server import run_stdio_server
     return run_stdio_server()
@@ -2967,6 +2988,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-audio", action="store_true", help="Skip beat sync and audio energy checks")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_audit)
+
+    p = sub.add_parser("batch", help="Apply many declarative layer/group/caption/rig/keyflow ops from JSON (or '-' stdin) in one validated pass")
+    p.add_argument("scene", help="Input scene .xml")
+    p.add_argument("ops", help="JSON file containing [...] or {\"ops\": [...]}, or '-' to read from stdin")
+    p.add_argument("-o", "--out", default=None, help="Output scene .xml (defaults to in-place update)")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_batch)
 
     p = sub.add_parser("update", help="Pull latest side-by-side ../AbsentMotion & rebuild amx_render")
     p.add_argument("--no-build", action="store_true", help="Only pull upstream and refresh effects.txt")

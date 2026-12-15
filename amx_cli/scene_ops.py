@@ -590,35 +590,35 @@ def apply_motion_preset(
             ET.SubElement(ch, "kf", attr)
 
     if p == "zoom-in":
-        set_chan("scale", [(0.0, "1.45,1.45", arrive_e), (df, "1.0,1.0", None), (1.0, "1.0,1.0", None)])
+        set_chan("scale", [(0.0, "1.45,1.45", None), (df, "1.0,1.0", arrive_e), (1.0, "1.0,1.0", None)])
     elif p == "zoom-out":
-        set_chan("scale", [(0.0, "1.0,1.0", None), (1.0 - df, "1.0,1.0", depart_e), (1.0, "1.45,1.45", None)])
+        set_chan("scale", [(0.0, "1.0,1.0", None), (1.0 - df, "1.0,1.0", None), (1.0, "1.45,1.45", depart_e)])
     elif p == "pop-in":
         pop_e = _bezier_expr(compute_keyflow_mirror(*KEYFLOW_PRESETS["elastic"])["arrive"])
-        set_chan("scale", [(0.0, "0.62,0.62", pop_e), (df, "1.0,1.0", None), (1.0, "1.0,1.0", None)])
-        set_chan("opacity", [(0.0, "0.0", arrive_e), (df * 0.6, "1.0", None), (1.0, "1.0", None)])
+        set_chan("scale", [(0.0, "0.62,0.62", None), (df, "1.0,1.0", pop_e), (1.0, "1.0,1.0", None)])
+        set_chan("opacity", [(0.0, "0.0", None), (df * 0.6, "1.0", arrive_e), (1.0, "1.0", None)])
     elif p == "fade-in":
-        set_chan("opacity", [(0.0, "0.0", arrive_e), (df, "1.0", None), (1.0, "1.0", None)])
+        set_chan("opacity", [(0.0, "0.0", None), (df, "1.0", arrive_e), (1.0, "1.0", None)])
     elif p == "fade-out":
-        set_chan("opacity", [(0.0, "1.0", None), (1.0 - df, "1.0", depart_e), (1.0, "0.0", None)])
+        set_chan("opacity", [(0.0, "1.0", None), (1.0 - df, "1.0", None), (1.0, "0.0", depart_e)])
     elif p == "slide-left":
-        set_chan("location", [(0.0, f"{cx + w*0.65:.1f},{cy:.1f},{cz:.1f}", arrive_e), (df, f"{cx:.1f},{cy:.1f},{cz:.1f}", None), (1.0, f"{cx:.1f},{cy:.1f},{cz:.1f}", None)])
+        set_chan("location", [(0.0, f"{cx + w*0.65:.1f},{cy:.1f},{cz:.1f}", None), (df, f"{cx:.1f},{cy:.1f},{cz:.1f}", arrive_e), (1.0, f"{cx:.1f},{cy:.1f},{cz:.1f}", None)])
     elif p == "slide-right":
-        set_chan("location", [(0.0, f"{cx - w*0.65:.1f},{cy:.1f},{cz:.1f}", arrive_e), (df, f"{cx:.1f},{cy:.1f},{cz:.1f}", None), (1.0, f"{cx:.1f},{cy:.1f},{cz:.1f}", None)])
+        set_chan("location", [(0.0, f"{cx - w*0.65:.1f},{cy:.1f},{cz:.1f}", None), (df, f"{cx:.1f},{cy:.1f},{cz:.1f}", arrive_e), (1.0, f"{cx:.1f},{cy:.1f},{cz:.1f}", None)])
     elif p == "slide-up":
-        set_chan("location", [(0.0, f"{cx:.1f},{cy + h*0.55:.1f},{cz:.1f}", arrive_e), (df, f"{cx:.1f},{cy:.1f},{cz:.1f}", None), (1.0, f"{cx:.1f},{cy:.1f},{cz:.1f}", None)])
+        set_chan("location", [(0.0, f"{cx:.1f},{cy + h*0.55:.1f},{cz:.1f}", None), (df, f"{cx:.1f},{cy:.1f},{cz:.1f}", arrive_e), (1.0, f"{cx:.1f},{cy:.1f},{cz:.1f}", None)])
     elif p == "slide-down":
-        set_chan("location", [(0.0, f"{cx:.1f},{cy - h*0.55:.1f},{cz:.1f}", arrive_e), (df, f"{cx:.1f},{cy:.1f},{cz:.1f}", None), (1.0, f"{cx:.1f},{cy:.1f},{cz:.1f}", None)])
+        set_chan("location", [(0.0, f"{cx:.1f},{cy - h*0.55:.1f},{cz:.1f}", None), (df, f"{cx:.1f},{cy:.1f},{cz:.1f}", arrive_e), (1.0, f"{cx:.1f},{cy:.1f},{cz:.1f}", None)])
     elif p == "spin-in":
-        set_chan("rotation", [(0.0, "-90.0", arrive_e), (df, "0.0", None), (1.0, "0.0", None)])
+        set_chan("rotation", [(0.0, "-90.0", None), (df, "0.0", arrive_e), (1.0, "0.0", None)])
     elif p == "spin-out":
-        set_chan("rotation", [(0.0, "0.0", None), (1.0 - df, "0.0", depart_e), (1.0, "90.0", None)])
+        set_chan("rotation", [(0.0, "0.0", None), (1.0 - df, "0.0", None), (1.0, "90.0", depart_e)])
     elif p == "whip-left":
         wh = compute_keyflow_mirror(*KEYFLOW_PRESETS["whip"])
-        set_chan("location", [(0.0, f"{cx + w:.1f},{cy:.1f},{cz:.1f}", _bezier_expr(wh["arrive"])), (0.45, f"{cx:.1f},{cy:.1f},{cz:.1f}", _bezier_expr(wh["depart"])), (1.0, f"{cx - w:.1f},{cy:.1f},{cz:.1f}", None)])
+        set_chan("location", [(0.0, f"{cx + w:.1f},{cy:.1f},{cz:.1f}", None), (0.45, f"{cx:.1f},{cy:.1f},{cz:.1f}", _bezier_expr(wh["arrive"])), (1.0, f"{cx - w:.1f},{cy:.1f},{cz:.1f}", _bezier_expr(wh["depart"]))])
     elif p == "whip-right":
         wh = compute_keyflow_mirror(*KEYFLOW_PRESETS["whip"])
-        set_chan("location", [(0.0, f"{cx - w:.1f},{cy:.1f},{cz:.1f}", _bezier_expr(wh["arrive"])), (0.45, f"{cx:.1f},{cy:.1f},{cz:.1f}", _bezier_expr(wh["depart"])), (1.0, f"{cx + w:.1f},{cy:.1f},{cz:.1f}", None)])
+        set_chan("location", [(0.0, f"{cx - w:.1f},{cy:.1f},{cz:.1f}", None), (0.45, f"{cx:.1f},{cy:.1f},{cz:.1f}", _bezier_expr(wh["arrive"])), (1.0, f"{cx + w:.1f},{cy:.1f},{cz:.1f}", _bezier_expr(wh["depart"]))])
 
     _write_xml(tree, out_path)
     return {"action": "motion", "layerId": layer_id, "preset": p, "keyflow": keyflow, "output": str(out_path)}
@@ -1781,4 +1781,483 @@ def create_project(
         "durSec": dur_sec,
         "camera3d": camera3d,
         "layersAdded": layers_added,
+    }
+
+
+def _add_captions_bulk(scene_path: Path, out_path: Path, op: Dict[str, Any]) -> Dict[str, Any]:
+    """Create many kinetic typography/lyric layers in a single XML pass (with optional 2-layer crisp outline, backdrop flash, motion preset, and validated effects)."""
+    import json
+    from .effects_db import get_effect_schema
+
+    items = list(op.get("items") or [])
+    if op.get("lyrics_file"):
+        lp = Path(op["lyrics_file"])
+        raw = json.loads(lp.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            raw = raw.get("lines") or raw.get("cues") or raw.get("words") or raw.get("segments") or []
+        for entry in raw:
+            if not isinstance(entry, dict):
+                continue
+            txt = entry.get("text") or entry.get("word") or entry.get("line") or ""
+            st = entry.get("startMs") if "startMs" in entry else entry.get("start_ms")
+            et = entry.get("endMs") if "endMs" in entry else entry.get("end_ms")
+            if st is None and "start" in entry:
+                st = int(round(float(entry["start"]) * 1000))
+            if et is None and "end" in entry:
+                et = int(round(float(entry["end"]) * 1000))
+            if txt and st is not None and et is not None:
+                items.append({"start_ms": int(st), "end_ms": int(et), "text": str(txt)})
+
+    if not items:
+        raise ValueError("add-captions requires non-empty 'items' or 'lyrics_file'.")
+
+    tree = ET.parse(scene_path)
+    root = tree.getroot()
+    used = _all_ids(root)
+    w = float(root.attrib.get("width", "1080"))
+    h = float(root.attrib.get("height", "1080"))
+    total_ms = int(float(root.attrib.get("totalTime", "10000")))
+
+    def_font = str(op.get("font") or "")
+    def_size = float(op.get("font_size", 24.0))
+    def_color = str(op.get("color", "#ffffffff"))
+    def_align = str(op.get("align", "center"))
+    def_wrap = float(op.get("wrap_width", w * 0.85))
+    def_x = op.get("x")
+    def_y = op.get("y")
+    def_z = float(op.get("z", 0.0))
+    def_3d = bool(op.get("three_d", False))
+    def_parent = op.get("parent_id")
+    def_motion = op.get("motion")
+    def_kf = str(op.get("keyflow", "silk"))
+    def_dur_frac = float(op.get("dur_frac", 0.35))
+    def_outline_color = op.get("outline_color")
+    def_outline_width = float(op.get("outline_width", 8.0))
+    def_bg_color = op.get("bg_color")
+    def_effects = list(op.get("effects") or [])
+    kf_info = compute_keyflow_mirror(*KEYFLOW_PRESETS.get(def_kf.lower(), KEYFLOW_PRESETS["silk"]))
+    arrive_e = _bezier_expr(kf_info["arrive"])
+    depart_e = _bezier_expr(kf_info["depart"])
+
+    created_ids: List[int] = []
+    for idx, item in enumerate(items):
+        st = int(item.get("start_ms", item.get("startMs", 0)))
+        et = int(item.get("end_ms", item.get("endMs", min(total_ms, st + 600))))
+        if et <= st:
+            et = st + 100
+        text_val = str(item.get("text", ""))
+        lbl = str(item.get("label") or f"Caption {idx + 1}: {text_val[:18]}")
+        color = str(item.get("color", def_color))
+        fsize = float(item.get("font_size", item.get("size", def_size)))
+        font = str(item.get("font", def_font))
+        align = str(item.get("align", def_align))
+        wrap_w = float(item.get("wrap_width", def_wrap))
+        parent_id = item.get("parent_id", def_parent)
+        is_3d = bool(item.get("three_d", def_3d))
+        lz = float(item.get("z", def_z))
+        # Relative (0,0) when parented, canvas center otherwise
+        if item.get("x") is not None:
+            lx = float(item["x"])
+        elif def_x is not None:
+            lx = float(def_x)
+        else:
+            lx = 0.0 if parent_id is not None else w / 2.0
+        if item.get("y") is not None:
+            ly = float(item["y"])
+        elif def_y is not None:
+            ly = float(def_y)
+        else:
+            ly = 0.0 if parent_id is not None else h / 2.0
+
+        # Optional per-segment full-frame background card (great for monochrome invert flips)
+        bg_c = item.get("bg_color", def_bg_color)
+        if bg_c:
+            bg_id = _next_id(used)
+            bg_el = ET.SubElement(
+                root,
+                "shape",
+                {
+                    "id": str(bg_id),
+                    "label": f"BG {idx + 1}",
+                    "startTime": str(st),
+                    "endTime": str(et),
+                    "fillType": "color",
+                    "s": ".rect",
+                },
+            )
+            bg_tr = ET.SubElement(bg_el, "transform")
+            ET.SubElement(bg_tr, "location", {"value": f"{w/2:.1f},{h/2:.1f},0.0"})
+            ET.SubElement(bg_el, "fillColor", {"value": str(bg_c)})
+            ET.SubElement(bg_el, "property", {"name": "size", "type": "vec2", "value": f"{w/2:.1f},{h/2:.1f}"})
+
+        def _make_text_node(lid: int, node_label: str, is_outline: bool = False) -> ET.Element:
+            attrs: Dict[str, str] = {
+                "id": str(lid),
+                "label": node_label,
+                "startTime": str(st),
+                "endTime": str(et),
+                "fillType": "color",
+                "size": f"{fsize:.2f}",
+                "align": align,
+                "wrapWidth": f"{wrap_w:.1f}",
+            }
+            if parent_id is not None:
+                attrs["parent"] = str(parent_id)
+            if is_3d or abs(lz) > 1e-3:
+                attrs["threeD"] = "true"
+            if font:
+                if font.endswith((".ttf", ".otf")) or "/" in font or "\\" in font:
+                    attrs["_fontPath"] = font
+                else:
+                    attrs["font"] = font
+            t_el = ET.SubElement(root, "text", attrs)
+            c_el = ET.SubElement(t_el, "content")
+            c_el.text = text_val
+            ET.SubElement(t_el, "fillColor", {"value": str(item.get("outline_color", def_outline_color)) if is_outline else color})
+            if is_outline:
+                ps = ET.SubElement(t_el, "path-stroke", {"color": str(item.get("outline_color", def_outline_color))})
+                ET.SubElement(ps, "size", {"value": f"{float(item.get('outline_width', def_outline_width)):.1f}"})
+            tr = ET.SubElement(t_el, "transform")
+            ET.SubElement(tr, "location", {"value": f"{lx:.2f},{ly:.2f},{lz:.2f}"})
+
+            # Apply optional motion preset with destination-keyframe easing
+            mp = (item.get("motion", def_motion) or "").strip().lower()
+            df = max(0.1, min(0.9, float(item.get("dur_frac", def_dur_frac))))
+            if mp:
+                item_kf_name = str(item.get("keyflow", def_kf)).lower()
+                ikf = compute_keyflow_mirror(*KEYFLOW_PRESETS.get(item_kf_name, KEYFLOW_PRESETS["silk"]))
+                arr = _bezier_expr(ikf["arrive"])
+                dep = _bezier_expr(ikf["depart"])
+
+                def _kfs(tag: str, pts: List[Tuple[float, str, Optional[str]]]) -> None:
+                    old = tr.find(tag)
+                    if old is not None:
+                        tr.remove(old)
+                    ch = ET.SubElement(tr, tag)
+                    for kt, kv, ke in pts:
+                        ka = {"t": f"{kt:.6f}", "v": kv}
+                        if ke:
+                            ka["e"] = ke
+                        ET.SubElement(ch, "kf", ka)
+
+                if mp == "pop-in":
+                    pop_e = _bezier_expr(compute_keyflow_mirror(*KEYFLOW_PRESETS["elastic"])["arrive"])
+                    _kfs("scale", [(0.0, "0.68,0.68", None), (df, "1.0,1.0", pop_e), (1.0, "1.0,1.0", None)])
+                    _kfs("opacity", [(0.0, "0.0", None), (df * 0.5, "1.0", arr), (1.0, "1.0", None)])
+                elif mp == "zoom-in":
+                    _kfs("scale", [(0.0, "1.42,1.42", None), (df, "1.0,1.0", arr), (1.0, "1.0,1.0", None)])
+                elif mp == "zoom-out":
+                    _kfs("scale", [(0.0, "1.0,1.0", None), (1.0 - df, "1.0,1.0", None), (1.0, "1.42,1.42", dep)])
+                elif mp == "slide-up":
+                    _kfs("location", [(0.0, f"{lx:.1f},{ly + h*0.18:.1f},{lz:.1f}", None), (df, f"{lx:.1f},{ly:.1f},{lz:.1f}", arr), (1.0, f"{lx:.1f},{ly:.1f},{lz:.1f}", None)])
+                elif mp == "slide-down":
+                    _kfs("location", [(0.0, f"{lx:.1f},{ly - h*0.18:.1f},{lz:.1f}", None), (df, f"{lx:.1f},{ly:.1f},{lz:.1f}", arr), (1.0, f"{lx:.1f},{ly:.1f},{lz:.1f}", None)])
+                elif mp == "slide-left":
+                    _kfs("location", [(0.0, f"{lx + w*0.25:.1f},{ly:.1f},{lz:.1f}", None), (df, f"{lx:.1f},{ly:.1f},{lz:.1f}", arr), (1.0, f"{lx:.1f},{ly:.1f},{lz:.1f}", None)])
+                elif mp == "slide-right":
+                    _kfs("location", [(0.0, f"{lx - w*0.25:.1f},{ly:.1f},{lz:.1f}", None), (df, f"{lx:.1f},{ly:.1f},{lz:.1f}", arr), (1.0, f"{lx:.1f},{ly:.1f},{lz:.1f}", None)])
+                elif mp == "fade-in":
+                    _kfs("opacity", [(0.0, "0.0", None), (df, "1.0", arr), (1.0, "1.0", None)])
+                elif mp == "whip-left":
+                    wh = compute_keyflow_mirror(*KEYFLOW_PRESETS["whip"])
+                    _kfs("location", [(0.0, f"{lx + w*0.7:.1f},{ly:.1f},{lz:.1f}", None), (0.45, f"{lx:.1f},{ly:.1f},{lz:.1f}", _bezier_expr(wh["arrive"])), (1.0, f"{lx - w*0.7:.1f},{ly:.1f},{lz:.1f}", _bezier_expr(wh["depart"]))])
+                elif mp == "whip-right":
+                    wh = compute_keyflow_mirror(*KEYFLOW_PRESETS["whip"])
+                    _kfs("location", [(0.0, f"{lx - w*0.7:.1f},{ly:.1f},{lz:.1f}", None), (0.45, f"{lx:.1f},{ly:.1f},{lz:.1f}", _bezier_expr(wh["arrive"])), (1.0, f"{lx + w*0.7:.1f},{ly:.1f},{lz:.1f}", _bezier_expr(wh["depart"]))])
+
+            # Attach validated effects (shared + per-item)
+            for ef_spec in def_effects + list(item.get("effects") or []):
+                eid = ef_spec.get("effect") or ef_spec.get("id")
+                if not eid:
+                    continue
+                schema = get_effect_schema(str(eid))
+                if not schema:
+                    raise ValueError(f"Unknown effect '{eid}' in add-captions item #{idx + 1}. Use `amx effects --search`.")
+                overrides = ef_spec.get("params") or {}
+                ef_el = ET.SubElement(t_el, "effect", {"id": schema["absentId"]})
+                applied_p = set()
+                for sp in schema["params"]:
+                    pid = sp["id"]
+                    val = str(overrides[pid]) if pid in overrides else str(sp.get("default", "0"))
+                    ET.SubElement(ef_el, "property", {"name": pid, "type": sp.get("type", "float"), "value": val})
+                    applied_p.add(pid)
+                for k, v in overrides.items():
+                    if k not in applied_p:
+                        ET.SubElement(ef_el, "property", {"name": k, "type": "float", "value": str(v)})
+            return t_el
+
+        # Two-layer crisp outline stack (outline underneath, fill on top)
+        if item.get("outline_color", def_outline_color):
+            out_id = _next_id(used)
+            _make_text_node(out_id, f"{lbl} (Outline)", is_outline=True)
+        tid = _next_id(used)
+        _make_text_node(tid, lbl, is_outline=False)
+        created_ids.append(tid)
+
+    _write_xml(tree, out_path)
+    return {
+        "action": "add-captions",
+        "count": len(created_ids),
+        "ids": created_ids,
+        "id": created_ids[-1] if created_ids else None,
+        "output": str(out_path),
+    }
+
+
+def apply_batch_ops(
+    scene_path: Path,
+    out_path: Path,
+    ops: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Execute an ordered list of declarative scene/layer/group/rig/caption operations safely without raw XML strings.
+
+    Supports `"save_as": "name"` on any op and `"$name"` / `"$prev"` references in ID fields.
+    """
+    from .motion_gen import (
+        CAMERA_MOVE_PRESETS,
+        build_camera3d_rig,
+        build_camera_sequence_waypoints,
+        build_dual_phase_xml,
+        build_velocity_rig,
+    )
+
+    if not isinstance(ops, list) or not ops:
+        raise ValueError("Batch requires a non-empty 'ops' list.")
+
+    results: List[Any] = []
+    last_id: Any = None
+    saved_vars: Dict[str, int] = {}
+
+    def _resolve_ref(val: Any) -> Any:
+        if isinstance(val, str) and val.startswith("$"):
+            if val in ("$prev", "$last_id"):
+                if last_id is None:
+                    raise ValueError(f"Cannot resolve '{val}': no previous layer/group ID created in batch.")
+                return last_id
+            vname = val[1:]
+            if vname not in saved_vars:
+                raise ValueError(f"Unknown batch variable '{val}'. Defined: {sorted(saved_vars.keys())}")
+            return saved_vars[vname]
+        if isinstance(val, list):
+            return [_resolve_ref(x) for x in val]
+        return val
+
+    for idx_op, raw_op in enumerate(ops):
+        op = dict(raw_op)
+        save_as = op.pop("save_as", None)
+        for rk in ("id", "parent_id", "ungroup_id", "to_ids", "layer_ids", "ids", "from_id"):
+            if rk in op and op[rk] is not None:
+                op[rk] = _resolve_ref(op[rk])
+
+        cur_in = scene_path if idx_op == 0 else out_path
+        act = str(op.get("action", "")).strip().lower()
+        r: Dict[str, Any]
+
+        if act == "add":
+            font_val = op.get("font")
+            f_path = op.get("font_path") or (font_val if font_val and (str(font_val).endswith((".ttf", ".otf")) or "/" in str(font_val) or "\\" in str(font_val)) else None)
+            f_fam = op.get("font_family") or (font_val if font_val and not f_path else None)
+            r = add_layer(
+                cur_in, out_path,
+                kind=str(op.get("kind", "shape")),
+                label=op.get("label"),
+                start_ms=int(op.get("start_ms", 0)),
+                end_ms=int(op["end_ms"]) if op.get("end_ms") is not None else None,
+                src=op.get("src"),
+                text=op.get("text"),
+                shape=str(op.get("shape", ".rect")),
+                color=str(op.get("color", "#ffffffff")),
+                font_path=f_path,
+                font_family=f_fam,
+                font_size=float(op.get("font_size", 72.0)),
+                blending=op.get("blending"),
+                parent_id=int(op["parent_id"]) if op.get("parent_id") is not None else None,
+                three_d=bool(op.get("three_d", False)),
+                layer_id=int(op["id"]) if op.get("id") is not None else None,
+                insert_index=int(op["insert_index"]) if op.get("insert_index") is not None else None,
+                gain=float(op.get("gain", 1.0)),
+                fade_in_ms=int(op.get("fade_in_ms", 0)),
+                fade_out_ms=int(op.get("fade_out_ms", 0)),
+                keep_pitch=bool(op.get("keep_pitch", True)),
+            )
+            nid_add = int(r["id"])
+            if op.get("x") is not None or op.get("y") is not None or op.get("z") is not None:
+                lx = float(op.get("x", 0.0))
+                ly = float(op.get("y", 0.0))
+                lz = float(op.get("z", 0.0))
+                set_layer_property(out_path, out_path, nid_add, "location", f"{lx:.2f},{ly:.2f},{lz:.2f}")
+            for extra_k in ("size", "align", "speed", "inTime", "outTime"):
+                if op.get(extra_k) is not None:
+                    set_layer_property(out_path, out_path, nid_add, extra_k, str(op[extra_k]))
+        elif act == "add-fx":
+            params = {str(k): str(v) for k, v in (op.get("params") or {}).items()}
+            r = add_effect_to_layer(cur_in, out_path, int(op["id"]), str(op["effect"]), params)
+        elif act == "add-audio-fx":
+            params = {str(k): str(v) for k, v in (op.get("params") or {}).items()}
+            r = add_audio_effect_to_layer(cur_in, out_path, int(op["id"]), str(op["effect"]), params)
+        elif act == "set":
+            r = set_layer_property(
+                cur_in, out_path, int(op["id"]), str(op["prop"]), str(op["value"]),
+                effect_id=op.get("effect"), prop_type=op.get("prop_type"),
+            )
+        elif act == "set-kf":
+            r = set_layer_keyframe(
+                cur_in, out_path, int(op["id"]), str(op["prop"]), float(op["t"]), str(op["value"]),
+                easing=op.get("easing") or op.get("e"), effect_id=op.get("effect"),
+                prop_type=op.get("prop_type"), clear=bool(op.get("clear", False)),
+            )
+        elif act == "set-kfs":
+            keys = list(op.get("keys") or [])
+            if not keys:
+                raise ValueError(f"Batch op #{idx_op} 'set-kfs' requires non-empty 'keys' list.")
+            # Auto-fix accidental easing placed only on kf[0] -> move to kf[1]
+            if len(keys) >= 2 and (keys[0].get("easing") or keys[0].get("e")) and all(not (k.get("easing") or k.get("e")) for k in keys[1:]):
+                keys = [dict(k) for k in keys]
+                keys[1]["easing"] = keys[0].pop("easing", None) or keys[0].pop("e", None)
+            last_r: Dict[str, Any] = {}
+            for k_i, k in enumerate(keys):
+                last_r = set_layer_keyframe(
+                    cur_in if k_i == 0 else out_path, out_path, int(op["id"]), str(op["prop"]),
+                    float(k["t"]), str(k["v"]), easing=k.get("easing") or k.get("e"),
+                    effect_id=op.get("effect"), prop_type=op.get("prop_type"),
+                    clear=bool(op.get("clear", False)) and k_i == 0,
+                )
+            r = {"action": "set-kfs", "layerId": int(op["id"]), "prop": op["prop"], "count": len(keys), "output": str(out_path)}
+        elif act == "dual-phase":
+            dp = build_dual_phase_xml(
+                str(op["prop"]), str(op["in_peak"]), str(op["mid"]), str(op["out_peak"]),
+                preset=str(op.get("preset", "silk")),
+                custom_bezier=tuple(op["bezier"]) if op.get("bezier") else None,
+                mid_t=float(op.get("mid_t", 0.45)),
+                prop_type=op.get("prop_type"),
+            )
+            kf = dp["keyflow"]
+            mt = max(0.05, min(0.95, float(op.get("mid_t", 0.45))))
+            pts = [
+                (0.0, str(op["in_peak"]), None),
+                (mt, str(op["mid"]), _bezier_expr(kf["arrive"])),
+                (1.0, str(op["out_peak"]), _bezier_expr(kf["depart"])),
+            ]
+            for k_i, (kt, kv, ke) in enumerate(pts):
+                set_layer_keyframe(
+                    cur_in if k_i == 0 else out_path, out_path, int(op["id"]), str(op["prop"]),
+                    kt, kv, easing=ke, effect_id=op.get("effect"),
+                    prop_type=op.get("prop_type"), clear=(k_i == 0),
+                )
+            r = {"action": "dual-phase", "layerId": int(op["id"]), "prop": op["prop"], "preset": dp["preset"], "output": str(out_path)}
+        elif act == "add-captions":
+            r = _add_captions_bulk(cur_in, out_path, op)
+        elif act == "add-rig":
+            tree = ET.parse(cur_in)
+            root = tree.getroot()
+            used = _all_ids(root)
+            base_id = int(op.get("base_id") or (max(used, default=199) + 1))
+            w = int(float(root.attrib.get("width", "1080")))
+            h = int(float(root.attrib.get("height", "1080")))
+            dur_s = float(op.get("dur") or (float(root.attrib.get("totalTime", "10000")) / 1000.0))
+            rtype = str(op.get("rig_type", op.get("type", "camera3d"))).lower()
+            if rtype == "camera3d":
+                root.attrib["depthOrder"] = "true"
+                cam_z = float(op.get("camera_z", -1250.0))
+                rack = [float(x) for x in op["rack_focus"]] if op.get("rack_focus") else None
+                if op.get("sequence"):
+                    seq = op["sequence"] if isinstance(op["sequence"], list) else [m.strip() for m in str(op["sequence"]).split(",")]
+                    wps = build_camera_sequence_waypoints(seq)
+                elif op.get("move"):
+                    wps = list(CAMERA_MOVE_PRESETS[str(op["move"]).lower()])
+                    if str(op["move"]).lower() == "rack-focus" and not rack:
+                        rack = [abs(cam_z) - 320.0, abs(cam_z), abs(cam_z) + 340.0]
+                else:
+                    raw_wps = op.get("waypoints") or [[0, 0, 0, 0, 0], [1, 0, 0, -400, 0]]
+                    wps = [tuple(float(v) for v in wp) for wp in raw_wps]
+                rig = build_camera3d_rig(
+                    wps, dur_sec=dur_s, width=w, height=h, fov=float(op.get("fov", 45.0)),
+                    camera_z=cam_z, preset=str(op.get("preset", "smooth")),
+                    with_shake_null=str(op.get("shake_mode", "subtle")) != "none",
+                    with_focus_blur=bool(op.get("with_focus_blur", True)),
+                    base_id=base_id, shake_mode=str(op.get("shake_mode", "subtle")), rack_focus=rack,
+                )
+            else:
+                beats = [float(b) for b in (op.get("beats_ms") or [0, 500, 1000, 1500])]
+                rig = build_velocity_rig(beats, dur_sec=dur_s, width=w, height=h, preset=str(op.get("preset", "smooth")), base_id=base_id)
+            frag = ET.fromstring(f"<_wrap>{rig['xml']}</_wrap>")
+            for ch in list(frag):
+                root.append(ch)
+            _write_xml(tree, out_path)
+            r = {"action": "add-rig", "rigType": rtype, "id": rig.get("cameraId") or rig.get("masterNullId"), "rig": {k: v for k, v in rig.items() if k != "xml"}, "output": str(out_path)}
+        elif act == "group":
+            ids = [int(x) for x in (op.get("layer_ids") or op.get("ids") or [])]
+            r = group_layers(cur_in, out_path, ids, mode=str(op.get("mode", "group")), label=str(op.get("label", "Group")))
+        elif act == "ungroup":
+            r = ungroup_layer(cur_in, out_path, int(op.get("ungroup_id", op.get("id"))))
+        elif act == "split":
+            r = split_layer(cur_in, out_path, int(op["id"]), int(op["at_ms"]))
+        elif act == "duplicate":
+            r = duplicate_layer(cur_in, out_path, int(op["id"]), time_offset_ms=int(op.get("offset_ms", 0)))
+        elif act == "copy-fx":
+            r = copy_effects(cur_in, out_path, int(op.get("from_id", op.get("id"))), [int(x) for x in op["to_ids"]], replace=bool(op.get("replace", False)))
+        elif act == "copy-style":
+            r = copy_layer_style(cur_in, out_path, int(op.get("from_id", op.get("id"))), [int(x) for x in op["to_ids"]])
+        elif act == "parent":
+            pid = op.get("parent_id")
+            r = set_layer_parent(cur_in, out_path, int(op["id"]), int(pid) if pid is not None else None, clipping_mask=op.get("clipping_mask"))
+        elif act == "parent-weight":
+            r = parent_helper_weights(
+                cur_in, out_path, int(op["id"]), int(op["parent_id"]),
+                pos_weight=float(op.get("pos_weight", 1.0)), rot_weight=float(op.get("rot_weight", 1.0)),
+                scale_weight=float(op.get("scale_weight", 1.0)), delay_sec=float(op.get("delay_sec", 0.0)),
+            )
+        elif act == "auto-orient":
+            r = auto_orient_to_path(cur_in, out_path, int(op["id"]), angle_offset=float(op.get("angle_offset", 0.0)), samples=int(op.get("samples", 24)))
+        elif act == "loop":
+            r = set_keyframe_loop(cur_in, out_path, int(op["id"]), str(op.get("prop", "scale")), mode=str(op.get("mode", "repeat")), pause_sec=float(op.get("pause", 0.0)))
+        elif act == "motion":
+            r = apply_motion_preset(cur_in, out_path, int(op["id"]), str(op["preset"]), dur_frac=float(op.get("dur_frac", 0.35)), keyflow=str(op.get("keyflow", "silk")))
+        elif act == "flip":
+            r = flip_layer(cur_in, out_path, int(op["id"]), axis=str(op.get("axis", "h")))
+        elif act == "fit":
+            r = fit_layer_to_canvas(cur_in, out_path, int(op["id"]), mode=str(op.get("mode", "fill")))
+        elif act == "crop":
+            c = op["crop"]
+            if isinstance(c, str):
+                c = [float(x) for x in c.split(",")]
+            r = crop_layer(cur_in, out_path, int(op["id"]), (float(c[0]), float(c[1]), float(c[2]), float(c[3])))
+        elif act == "trim":
+            r = trim_layer_time(
+                cur_in, out_path, int(op["id"]),
+                start_ms=int(op["start_ms"]) if op.get("start_ms") is not None else None,
+                end_ms=int(op["end_ms"]) if op.get("end_ms") is not None else None,
+                shift_ms=int(op.get("shift_ms", 0)),
+            )
+        elif act == "reorder":
+            r = reorder_layer(cur_in, out_path, int(op["id"]), position=str(op.get("position", "top")))
+        elif act == "flags":
+            r = update_layer_flags(
+                cur_in, out_path, int(op["id"]),
+                label=op.get("label"), blending=op.get("blending"),
+                hidden=op.get("hidden"), locked=op.get("locked"),
+                three_d=op.get("three_d"), clipping_mask=op.get("clipping_mask"),
+            )
+        elif act == "delete":
+            r = delete_layer(cur_in, out_path, int(op["id"]))
+        else:
+            raise ValueError(f"Unknown batch action '{act}' at op #{idx_op}.")
+
+        cur_id: Optional[int] = None
+        for id_key in ("id", "newId", "groupId", "rightId"):
+            if id_key in r and isinstance(r[id_key], int):
+                cur_id = r[id_key]
+                last_id = cur_id
+                break
+        if save_as and cur_id is not None:
+            saved_vars[str(save_as)] = cur_id
+        results.append(r)
+
+    return {
+        "ok": True,
+        "scene": str(out_path),
+        "opsExecuted": len(results),
+        "lastId": last_id,
+        "savedVars": saved_vars,
+        "results": results,
     }
