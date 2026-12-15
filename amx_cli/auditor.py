@@ -501,6 +501,7 @@ def audit_scene(
         return None
 
     flagged_boxes_by_t: Dict[int, List[Tuple[float, float, float, float, str]]] = {}
+    layer_vis_stats: Dict[str, Dict[str, Any]] = {}
 
     for t_ms in sim_times:
         cam = active_camera(t_ms)
@@ -524,8 +525,21 @@ def audit_scene(
                 continue
 
             nt = _norm_time(t_ms, st, et)
-            # Explicit double-offset parent trap detection: parent near canvas center + child local ALSO near canvas center
-            pid = l.attrib.get("parent", "").strip()
+            lstat = layer_vis_stats.setdefault(lid, {
+                "label": lbl,
+                "parent": l.attrib.get("parent", "").strip(),
+                "active_frames": 0,
+                "double_offset_frames": 0,
+                "double_offset_sample": None,
+                "best_vis_ratio": -1.0,
+                "best_vis_canvas_cov": 0.0,
+                "worst_sample": None,
+                "best_sample": None,
+            })
+            lstat["active_frames"] += 1
+
+            # Track double-offset parent pattern across active frames (avoids false positives on slide-ins)
+            pid = lstat["parent"]
             if pid and pid in by_id:
                 tr_local = l.find("transform")
                 loc_local = _eval_channel(tr_local.find("location") if tr_local is not None else None, nt, 3, [0.0, 0.0, 0.0])
@@ -536,11 +550,9 @@ def audit_scene(
                     and abs(loc_local[0] - W / 2.0) <= W * 0.15
                     and abs(loc_local[1] - H / 2.0) <= H * 0.15
                 ):
-                    add_issue(
-                        "error", "DOUBLE_OFFSET_PARENT", lid, lbl, int(t_ms),
-                        f"Layer {lid} ('{lbl}') is parented to #{pid} at canvas center ({p_wx:.0f},{p_wy:.0f}) AND sets local location=({loc_local[0]:.0f},{loc_local[1]:.0f}), double-offsetting world center to ({wx:.0f},{wy:.0f}).",
-                        "Child of a centered <nullobj> uses RELATIVE coordinates: set <location value=\"0.0,0.0,0.0\"/> to center on parent.",
-                    )
+                    lstat["double_offset_frames"] += 1
+                    if lstat["double_offset_sample"] is None:
+                        lstat["double_offset_sample"] = (int(t_ms), p_wx, p_wy, loc_local[0], loc_local[1], wx, wy)
 
             # Project through active 3D camera if layer is threeD="true" and depthOrder is enabled
             proj_x, proj_y, proj_s = wx, wy, 1.0
@@ -584,33 +596,21 @@ def audit_scene(
                 active_text_boxes.append((lid, lbl, bbox))
 
             x0, y0, x1, y1 = bbox
-            # Completely off-screen check (catches double-offset parented nulls!)
-            if x1 < 0 or x0 > W or y1 < 0 or y0 > H:
-                hint = "Child of <nullobj> uses RELATIVE coordinates (0,0,0 = parent center); check for double offset." if l.attrib.get("parent") else "Move <location> back inside canvas bounds."
-                add_issue(
-                    "error", "OFFSCREEN_LAYER", lid, lbl, int(t_ms),
-                    f"Layer {lid} ('{lbl}') is completely off-screen at {t_ms}ms (center=({proj_x:.0f},{proj_y:.0f}), canvas={W}x{H}).",
-                    hint,
-                    bbox=bbox,
-                )
-                flagged_boxes_by_t.setdefault(int(t_ms), []).append((x0, y0, x1, y1, f"OFF #{lid}"))
-                continue
-
-            # Mostly off-screen (>50% area clipped outside canvas, skipping intentional zoomed full-bleed backdrops)
             box_area = max(1e-6, (x1 - x0) * (y1 - y0))
             vis_w = max(0.0, min(W, x1) - max(0.0, x0))
             vis_h = max(0.0, min(H, y1) - max(0.0, y0))
             vis_area = vis_w * vis_h
-            off_ratio = 1.0 - (vis_area / box_area)
-            if off_ratio > 0.50 and vis_area < (W * H * 0.65):
-                hint = "Child of <nullobj> uses RELATIVE coordinates (0,0,0 = parent center); check for double offset." if l.attrib.get("parent") else "Re-center <location> inside canvas bounds."
-                add_issue(
-                    "warn", "MOSTLY_OFFSCREEN", lid, lbl, int(t_ms),
-                    f"Layer {lid} ('{lbl}') has {off_ratio * 100:.0f}% of its area clipped outside the {W}x{H} canvas at {t_ms}ms (center=({proj_x:.0f},{proj_y:.0f}), bbox={[round(v) for v in bbox]}).",
-                    hint,
-                    bbox=bbox,
-                )
-                flagged_boxes_by_t.setdefault(int(t_ms), []).append((x0, y0, x1, y1, f"CLIP {int(off_ratio*100)}% #{lid}"))
+            vis_ratio = vis_area / box_area
+            canvas_cov = vis_area / max(1.0, float(W * H))
+            if vis_ratio > lstat["best_vis_ratio"]:
+                lstat["best_vis_ratio"] = vis_ratio
+                lstat["best_vis_canvas_cov"] = canvas_cov
+                lstat["best_sample"] = (int(t_ms), proj_x, proj_y, bbox)
+            if lstat["worst_sample"] is None:
+                lstat["worst_sample"] = (int(t_ms), proj_x, proj_y, bbox)
+
+            if x1 < 0 or x0 > W or y1 < 0 or y0 > H:
+                continue
 
             if l.tag == "text":
                 # Edge clipping & TikTok/Reels safe-zone check on <text>
@@ -660,6 +660,43 @@ def audit_scene(
                         bbox=(ix0, iy0, ix1, iy1),
                     )
                     flagged_boxes_by_t.setdefault(int(t_ms), []).append((ix0, iy0, ix1, iy1, f"OVLP {id1}/{id2}"))
+
+    # Lifecycle-aware visibility & double-offset evaluation (never false-alarms on slide-in/slide-out animations)
+    for lid, st_info in layer_vis_stats.items():
+        lbl = st_info["label"]
+        pid = st_info["parent"]
+        n_act = max(1, st_info["active_frames"])
+        if st_info["double_offset_frames"] / n_act >= 0.50 and st_info["double_offset_sample"] is not None:
+            t_d, p_wx, p_wy, lx, ly, wx, wy = st_info["double_offset_sample"]
+            add_issue(
+                "error", "DOUBLE_OFFSET_PARENT", lid, lbl, t_d,
+                f"Layer {lid} ('{lbl}') is parented to #{pid} at canvas center ({p_wx:.0f},{p_wy:.0f}) AND keeps local location=({lx:.0f},{ly:.0f}), double-offsetting world center to ({wx:.0f},{wy:.0f}).",
+                "Child of a centered <nullobj> uses RELATIVE coordinates: set <location value=\"0.0,0.0,0.0\"/> to center on parent.",
+            )
+        best_vis = st_info["best_vis_ratio"]
+        if best_vis < 0.0:
+            continue
+        if best_vis <= 1e-6 and st_info["worst_sample"] is not None:
+            t_o, px, py, bbox = st_info["worst_sample"]
+            hint = "Child of <nullobj> uses RELATIVE coordinates (0,0,0 = parent center); check for double offset." if pid else "Move <location> back inside canvas bounds."
+            add_issue(
+                "error", "OFFSCREEN_LAYER", lid, lbl, t_o,
+                f"Layer {lid} ('{lbl}') stays completely off-screen for its entire active lifetime (center=({px:.0f},{py:.0f}), canvas={W}x{H}).",
+                hint,
+                bbox=bbox,
+            )
+            flagged_boxes_by_t.setdefault(t_o, []).append((*bbox, f"OFF #{lid}"))
+        elif best_vis < 0.50 and st_info["best_vis_canvas_cov"] < 0.65 and st_info["best_sample"] is not None:
+            t_m, px, py, bbox = st_info["best_sample"]
+            off_pct = (1.0 - best_vis) * 100.0
+            hint = "Child of <nullobj> uses RELATIVE coordinates (0,0,0 = parent center); check for double offset." if pid else "Re-center <location> inside canvas bounds."
+            add_issue(
+                "warn", "MOSTLY_OFFSCREEN", lid, lbl, t_m,
+                f"Layer {lid} ('{lbl}') never exceeds {best_vis * 100:.0f}% visibility ({off_pct:.0f}% clipped outside {W}x{H} canvas even at its best frame, center=({px:.0f},{py:.0f}), bbox={[round(v) for v in bbox]}).",
+                hint,
+                bbox=bbox,
+            )
+            flagged_boxes_by_t.setdefault(t_m, []).append((*bbox, f"CLIP {int(off_pct)}% #{lid}"))
 
     # --- Pass 2b: Motion kinematics (velocity continuity, hard stops, beat sync, energy match) ---
     motion_report: Optional[Dict[str, Any]] = None
