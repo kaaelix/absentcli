@@ -255,6 +255,10 @@ def cmd_audit(args: argparse.Namespace) -> int:
         max_frames=args.max_frames,
         workers=args.workers,
         extra_effects=Path(args.extra_effects) if args.extra_effects else None,
+        motion=not args.no_motion,
+        audio=Path(args.audio) if args.audio else None,
+        beats_json=Path(args.beats_json) if args.beats_json else None,
+        use_audio=not args.no_audio,
     )
     if args.json:
         print(json.dumps(res, indent=2))
@@ -271,6 +275,32 @@ def cmd_audit(args: argparse.Namespace) -> int:
             l_tag = f" [layer {it['layerId']}]" if it.get("layerId") else ""
             print(f"  [{it['severity'].upper():5s}] {it['code']}{l_tag}{t_tag}: {it['message']}")
             print(f"          Fix: {it['fix']}")
+        mo = res.get("motion")
+        if mo:
+            print(f"  Motion Telemetry ({mo['units']}, canvas diagonal {mo['canvasDiagPx']}px, sampled @{mo['sampleFps']:.0f}fps):")
+            print(f"    Screen peak: {mo['screenPeakDiagPerSec']} diag/s")
+            for fl in mo["fastestLayers"][:5]:
+                print(f"    Layer {fl['layerId']} ('{fl['label']}'): peak {fl['peakDiagPerSec']} diag/s ({fl['peakPxPerSec']} px/s) @{fl['peakTimeMs']}ms")
+            tl = mo["timeline"]
+            print(f"    Motion energy : {tl['motion']}")
+            if tl.get("audio"):
+                print(f"    Audio energy  : {tl['audio']}")
+            sy = mo.get("sync", {})
+            if sy.get("bpm"):
+                line = f"    Beat sync     : {sy['bpm']} BPM"
+                if "cutsTotal" in sy:
+                    line += f", {sy['cutsOnBeat']}/{sy['cutsTotal']} cuts on beat"
+                if "motionAudioCorrelation" in sy:
+                    line += f", motion/audio correlation {sy['motionAudioCorrelation']}"
+                print(line)
+            elif sy.get("source") in ("none", "error"):
+                print(f"    Beat sync     : skipped ({sy.get('error', 'no audio found; pass --audio or --beats-json')})")
+            for c in mo["cuts"]:
+                beat = f", beat offset {c['beatOffsetMs']:+.0f}ms" if "beatOffsetMs" in c else ""
+                print(
+                    f"    Cut @{c['timeMs']}ms [{c['outLayer']} > {c['inLayer']}] {c['graph']} "
+                    f"exit {c['exitDiagPerSec']} > entry {c['entryDiagPerSec']} diag/s ({c['continuity']}{beat})"
+                )
         if res.get("visualAudit"):
             va = res["visualAudit"]
             print(
@@ -2914,6 +2944,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--workers", type=int, default=2, help="Parallel render workers for --visual")
     p.add_argument("--extra-effects", default=None, help="Optional extra_effects.txt bundle")
     p.add_argument("--strict", action="store_true", help="Exit non-zero on warnings as well as errors")
+    p.add_argument("--no-motion", action="store_true", help="Skip motion kinematics telemetry (velocity, cuts, beat sync)")
+    p.add_argument("--audio", default=None, help="Audio/video file for beat sync and energy matching (default: first <audio> layer in scene)")
+    p.add_argument("--beats-json", default=None, help="Precomputed `amx beats --json` output instead of analyzing audio")
+    p.add_argument("--no-audio", action="store_true", help="Skip beat sync and audio energy checks")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_audit)
 

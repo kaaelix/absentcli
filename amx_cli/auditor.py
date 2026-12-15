@@ -269,6 +269,10 @@ def audit_scene(
     max_frames: int = 16,
     workers: int = 2,
     extra_effects: Optional[Path] = None,
+    motion: bool = True,
+    audio: Optional[Path] = None,
+    beats_json: Optional[Path] = None,
+    use_audio: bool = True,
 ) -> Dict[str, Any]:
     """Run a comprehensive full-timeline coordinate, style, and optional visual pixel audit."""
     tree = ET.parse(scene_path)
@@ -621,6 +625,20 @@ def audit_scene(
                     )
                     flagged_boxes_by_t.setdefault(int(t_ms), []).append((ix0, iy0, ix1, iy1, f"OVLP {id1}/{id2}"))
 
+    # --- Pass 2b: Motion kinematics (velocity continuity, hard stops, beat sync, energy match) ---
+    motion_report: Optional[Dict[str, Any]] = None
+    if motion:
+        from .kinematics import analyze_motion
+
+        k_issues, motion_report = analyze_motion(
+            scene_path,
+            media_dir=media_dir,
+            audio=audio,
+            beats_json=beats_json,
+            use_audio=use_audio,
+        )
+        issues.extend(k_issues)
+
     # --- Pass 3: Optional Full-Timeline Visual Pixel Audit + Annotated QA Sheet ---
     visual_report: Optional[Dict[str, Any]] = None
     if visual:
@@ -729,5 +747,6 @@ def audit_scene(
         "warnings": warn_count,
         "issueCount": len(issues),
         "issues": issues,
+        "motion": motion_report,
         "visualAudit": visual_report,
     }

@@ -231,6 +231,10 @@ TOOLS: List[Dict[str, Any]] = [
                 "guides": {"type": "string", "enum": ["", "center", "thirds", "tiktok", "reels"], "default": ""},
                 "max_frames": {"type": "integer", "default": 16},
                 "workers": {"type": "integer", "default": 2},
+                "motion": {"type": "boolean", "default": True, "description": "Motion kinematics telemetry: per-frame screen velocity, cut velocity continuity, hard stops, beat sync, motion vs audio energy (text sparklines)"},
+                "audio": {"type": "string", "description": "Audio/video for beat sync (default: first <audio> layer in scene)"},
+                "beats_json": {"type": "string", "description": "Precomputed amx beats JSON"},
+                "use_audio": {"type": "boolean", "default": True},
                 "return_image": {"type": "boolean", "default": False},
             },
             "required": ["scene"],
@@ -1248,6 +1252,10 @@ def _call_tool(name: str, args: Dict[str, Any]) -> Any:
             guides=str(args.get("guides", "")),
             max_frames=int(args.get("max_frames", 16)),
             workers=int(args.get("workers", 2)),
+            motion=bool(args.get("motion", True)),
+            audio=Path(args["audio"]) if args.get("audio") else None,
+            beats_json=Path(args["beats_json"]) if args.get("beats_json") else None,
+            use_audio=bool(args.get("use_audio", True)),
         )
         if args.get("return_image") and res_aud.get("visualAudit") and res_aud["visualAudit"].get("sheetPath"):
             res_aud["_mcpImagePath"] = res_aud["visualAudit"]["sheetPath"]

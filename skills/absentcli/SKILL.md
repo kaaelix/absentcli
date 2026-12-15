@@ -125,13 +125,16 @@ amx layer set-kf ./my_project/scene.xml -o ./my_project/scene.xml --id 101 --pro
 amx layer add-audio-fx ./my_project/scene.xml -o ./my_project/scene.xml --id 900 --effect bassboost --params amount=6,freq=110
 ```
 
-### Closed-Loop Full-Timeline Audit and Visual QA Before Final Render
-Never inspect only 1 random frame. Run `amx audit` first so every layer's X/Y/Z coordinates, parent chains, safe zones, text overlaps, WCAG contrast, Keyflow easing, and pixel defects are scanned across the entire timeline `[0..totalTime]`, then fix flagged items and re-audit until clean:
+### Closed-Loop Full-Timeline Audit, Motion Kinematics, and Visual QA Before Final Render
+Never inspect only 1 random frame. Run `amx audit` first so every layer's X/Y/Z coordinates, parent chains, safe zones, text overlaps, WCAG contrast, Keyflow easing, **motion kinematics** (exact `cubicBezier` per-frame screen velocity, cut velocity continuity sparklines, hard stops, beat offset, transition speed vs BPM, and motion-vs-audio energy correlation), and pixel defects are scanned across `[0..totalTime]`, then fix flagged items and re-audit until clean:
 
 ```bash
-# Full-timeline X/Y/Z coordinate + style + pixel audit with Safe-Zone guides sheet
+# Full-timeline X/Y/Z coordinate + motion kinematics + beat/energy sync + pixel audit
 # (MCP: amx_audit_scene with visual=true, out="qa_audit.png", return_image=true)
 amx audit scene.xml --media-dir ./assets --visual -o qa_audit.png --guides tiktok --workers 2
+
+# Pass explicit audio or precomputed beats JSON when audio is external to XML
+amx audit scene.xml --media-dir ./assets --audio track.wav --json
 
 # Single frame check with optional guides (MCP: amx_render_still with return_image=true)
 amx still scene.xml --time 4.80 -o check.png --guides thirds --media-dir ./assets
@@ -176,7 +179,7 @@ amx unpack-project project.amproj -o ./unpacked_project
 Before delivering any edited scene or final video:
 
 1. `amx validate <scene.xml> --media-dir <assets_dir>` exits `0` with zero missing assets and zero unknown effects.
-2. `amx audit <scene.xml> --media-dir <assets_dir> --visual -o qa_audit.png` reports zero errors (no off-screen parent offsets, no `kf[0]` easing bugs, no text overlap, no low WCAG contrast, no blank/blown-out/leaked frames).
+2. `amx audit <scene.xml> --media-dir <assets_dir> --visual -o qa_audit.png` reports zero errors (no off-screen parent offsets, no `kf[0]` easing bugs, no hard stops or unintended cut velocity mismatches, cuts aligned to beats, motion energy aligned with audio drops, no text overlap, no low WCAG contrast, no blank/blown-out/leaked frames).
 3. Every `<effect id="...">` in the XML matches an exact ID in [effects-catalog.md](./references/effects-catalog.md).
 4. Keyframes on every transition use normalized `t` in `[0.0, 1.0]` with mirrored Keyflow curves across cuts.
 5. `amx probe <out.mp4>` confirms exact target resolution, FPS, duration, video codec, and synced audio stream.
