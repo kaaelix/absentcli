@@ -175,6 +175,13 @@ def build_camera_sequence_waypoints(moves: List[str]) -> List[Tuple[float, ...]]
     return out
 
 
+def _norm_argb(color: str) -> str:
+    c = str(color).strip()
+    if c.startswith("#") and len(c) == 7:
+        return "#ff" + c[1:]
+    return c
+
+
 def build_camera3d_rig(
     waypoints: List[Tuple[float, ...]],
     dur_sec: float = 10.0,
@@ -188,6 +195,8 @@ def build_camera3d_rig(
     base_id: int = 200,
     shake_mode: str = "subtle",
     rack_focus: Optional[List[float]] = None,
+    focus_blur: Optional[Dict[str, Any]] = None,
+    fog: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Generate a Multi-Null 3D Camera Rig XML (`<nullobj>` chain with location/rotation/tilt + `<camera>` with optional FOV & rack-focus animation)."""
     if len(waypoints) < 2:
@@ -315,20 +324,48 @@ def build_camera3d_rig(
     else:
         lines.append(f'  <fov value="{fov_pts[0][1]:.2f}"/>')
 
-    if with_focus_blur or rack_focus:
-        lines.append('  <focus-blur enabled="true">')
-        lines.append('    <strength value="0.22"/>')
-        lines.append('    <depth-of-field value="280.0"/>')
-        if rack_focus and len(rack_focus) >= 2:
+    fb_cfg = focus_blur if isinstance(focus_blur, dict) else {}
+    fb_enabled = bool(fb_cfg.get("enabled", with_focus_blur or bool(rack_focus) or bool(fb_cfg)))
+    fb_rack = rack_focus
+    if not fb_rack and isinstance(fb_cfg.get("distance"), list) and len(fb_cfg["distance"]) >= 2:
+        fb_rack = [float(x) for x in fb_cfg["distance"]]
+    if fb_enabled or fb_cfg:
+        fb_strength = float(fb_cfg.get("strength", 0.22))
+        fb_dof = float(fb_cfg.get("depth_of_field", fb_cfg.get("depth-of-field", fb_cfg.get("dof", 280.0))))
+        fb_dist_raw = fb_cfg.get("distance", abs(camera_z))
+        fb_dist = float(fb_dist_raw[0]) if isinstance(fb_dist_raw, list) else float(fb_dist_raw)
+        lines.append(f'  <focus-blur enabled="{"true" if fb_enabled else "false"}">')
+        lines.append(f'    <strength value="{fb_strength:.3f}"/>')
+        lines.append(f'    <depth-of-field value="{fb_dof:.1f}"/>')
+        if fb_rack and len(fb_rack) >= 2:
             lines.append("    <distance>")
-            for r_i, dist_v in enumerate(rack_focus):
-                rt = r_i / max(1, len(rack_focus) - 1)
+            for r_i, dist_v in enumerate(fb_rack):
+                rt = r_i / max(1, len(fb_rack) - 1)
                 e_part = f' {kf["arriveAttr"]}' if r_i > 0 else ""
                 lines.append(f'      <kf t="{rt:.6f}" v="{float(dist_v):.1f}"{e_part}/>')
             lines.append("    </distance>")
         else:
-            lines.append(f'    <distance value="{abs(camera_z):.1f}"/>')
+            lines.append(f'    <distance value="{fb_dist:.1f}"/>')
         lines.append("  </focus-blur>")
+
+    fog_enabled = False
+    if isinstance(fog, dict):
+        fog_enabled = bool(fog.get("enabled", True))
+        fog_color = _norm_argb(str(fog.get("color", "#ff000000")))
+        fog_near = float(fog.get("near_z", fog.get("near-z", fog.get("near", fog.get("start", abs(camera_z))))))
+        fog_far = float(fog.get("far_z", fog.get("far-z", fog.get("far", fog.get("end", max(fog_near + 500.0, abs(camera_z) * 3.0))))))
+        lines.append(f'  <fog enabled="{"true" if fog_enabled else "false"}">')
+        lines.append(f'    <color value="{fog_color}"/>')
+        lines.append(f'    <near-z value="{fog_near:.1f}"/>')
+        lines.append(f'    <far-z value="{fog_far:.1f}"/>')
+        lines.append("  </fog>")
+    elif fog is True:
+        fog_enabled = True
+        lines.append('  <fog enabled="true">')
+        lines.append('    <color value="#ff000000"/>')
+        lines.append(f'    <near-z value="{abs(camera_z):.1f}"/>')
+        lines.append(f'    <far-z value="{abs(camera_z) * 3.0:.1f}"/>')
+        lines.append("  </fog>")
 
     lines.append(f'  <transform><location value="0.0,0.0,{camera_z:.1f}"/></transform>')
     lines.append("</camera>")
@@ -342,7 +379,9 @@ def build_camera3d_rig(
         "moveNullIds": move_null_ids,
         "shakeMode": smode,
         "hasFovAnimation": any(abs(fv - fov_pts[0][1]) > 0.05 for _, fv in fov_pts),
-        "hasRackFocus": bool(rack_focus and len(rack_focus) >= 2),
+        "hasRackFocus": bool(fb_rack and len(fb_rack) >= 2),
+        "hasFocusBlur": fb_enabled,
+        "hasFog": fog_enabled,
         "xml": "\n".join(lines),
     }
 

@@ -660,6 +660,8 @@ TOOLS: List[Dict[str, Any]] = [
                 "camera_z": {"type": "number", "default": -1250.0},
                 "shake_mode": {"type": "string", "enum": ["none", "subtle", "impact", "handheld"], "default": "subtle"},
                 "rack_focus": {"type": "array", "items": {"type": "number"}, "description": "Optional focus-blur distance keyframes (e.g. [900, 1250, 1650])"},
+                "focus_blur": {"type": "object", "description": "Optional manual <focus-blur> config: {enabled?, strength?, depth_of_field?/dof?, distance?}"},
+                "fog": {"type": "object", "description": "Optional 3D depth <fog> config: {enabled?, color?, near_z?/near?, far_z?/far?}"},
                 "with_shake": {"type": "boolean", "default": True},
                 "with_focus_blur": {"type": "boolean", "default": True},
                 "base_id": {"type": "integer", "default": 200},
@@ -1131,7 +1133,7 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "amx_batch_layer_ops",
-        "description": "Execute many declarative layer/group/svg/caption/rig/keyflow XML operations in memory with 1 atomic write (supports all 23 layer ops + 'add-svg'/'add-path' + 'style' + 'group'/'ungroup' + 'set-kfs' + 'dual-phase' + 'add-captions' + 'add-rig', full styling: stroke_color/width, border_color/width, corner_radius, gradient, shadow, plus 'save_as' variables including dotted rig sub-IDs like '$rig.cam', '$rig.root', '$rig.last', '$vel.beat0' and '$prev').",
+        "description": "Execute many declarative scene/layer/group/svg/caption/rig/keyflow XML operations in memory with 1 atomic write (supports 'set-scene' for root <scene> attrs, all 23 layer ops + 'add-svg'/'add-path' + 'style' + 'group'/'ungroup' + 'set-kfs' + 'dual-phase' + 'add-captions' + 'add-rig'; inline transforms x/y/z/scale/rotation/opacity/pivot/tilt/skew on add & add-path; camera <fog> & manual <focus-blur> in add-rig/add/set/set-kf; full styling: stroke_color/width, border_color/width, corner_radius, gradient, shadow; plus 'save_as' variables including dotted rig sub-IDs like '$rig.cam', '$rig.root', '$rig.last', '$vel.beat0' and '$prev').",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1591,6 +1593,8 @@ def _call_tool(name: str, args: Dict[str, Any]) -> Any:
                 base_id=int(args.get("base_id", 200)),
                 shake_mode=smode,
                 rack_focus=rack_vals,
+                focus_blur=args.get("focus_blur"),
+                fog=args.get("fog"),
             )
         beats = [float(b) for b in (args.get("beats_ms") or [0, 500, 1000, 1500, 2000])]
         return build_velocity_rig(

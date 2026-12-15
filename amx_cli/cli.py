@@ -2148,6 +2148,24 @@ def cmd_rig(args: argparse.Namespace) -> int:
                     nums.append(0.0)
                 wps.append((float(t_s), *nums))
         shake_mode = "none" if args.no_shake else (getattr(args, "shake", None) or "subtle")
+        fb_cfg: Optional[Dict[str, Any]] = None
+        if any(getattr(args, k, None) is not None for k in ("focus_strength", "focus_dof", "focus_distance")):
+            fb_cfg = {"enabled": not args.no_focus_blur}
+            if getattr(args, "focus_strength", None) is not None:
+                fb_cfg["strength"] = args.focus_strength
+            if getattr(args, "focus_dof", None) is not None:
+                fb_cfg["depth_of_field"] = args.focus_dof
+            if getattr(args, "focus_distance", None) is not None:
+                fb_cfg["distance"] = args.focus_distance
+        fog_cfg: Optional[Dict[str, Any]] = None
+        if getattr(args, "fog", False) or any(getattr(args, k, None) is not None for k in ("fog_color", "fog_near", "fog_far")):
+            fog_cfg = {"enabled": True}
+            if getattr(args, "fog_color", None) is not None:
+                fog_cfg["color"] = args.fog_color
+            if getattr(args, "fog_near", None) is not None:
+                fog_cfg["near_z"] = args.fog_near
+            if getattr(args, "fog_far", None) is not None:
+                fog_cfg["far_z"] = args.fog_far
         res = build_camera3d_rig(
             wps,
             dur_sec=args.dur,
@@ -2161,6 +2179,8 @@ def cmd_rig(args: argparse.Namespace) -> int:
             base_id=args.base_id,
             shake_mode=shake_mode,
             rack_focus=rack_vals,
+            focus_blur=fb_cfg,
+            fog=fog_cfg,
         )
     else:
         beats_ms: List[float] = []
@@ -2938,6 +2958,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--camera-z", type=float, default=-1250.0)
     p.add_argument("--shake", choices=["none", "subtle", "impact", "handheld"], default="subtle", help="Camera shake profile (default: subtle)")
     p.add_argument("--rack-focus", default=None, help="Comma-separated focus distances for animated rack-focus blur (e.g. '900,1250,1650')")
+    p.add_argument("--focus-strength", type=float, default=None, help="Manual <focus-blur><strength> value (e.g. 0.35)")
+    p.add_argument("--focus-dof", type=float, default=None, help="Manual <focus-blur><depth-of-field> range (e.g. 320.0)")
+    p.add_argument("--focus-distance", type=float, default=None, help="Manual <focus-blur><distance> focal plane (e.g. 1400.0)")
+    p.add_argument("--fog", action="store_true", help="Enable 3D depth <fog> on the camera")
+    p.add_argument("--fog-color", default=None, help="3D <fog> ARGB hex color (e.g. '#ff0a0a12'; auto-enables fog)")
+    p.add_argument("--fog-near", type=float, default=None, help="3D <fog><near-z> distance where fog begins (auto-enables fog)")
+    p.add_argument("--fog-far", type=float, default=None, help="3D <fog><far-z> distance where fog reaches full opacity (auto-enables fog)")
     p.add_argument("--no-shake", action="store_true")
     p.add_argument("--no-focus-blur", action="store_true")
     p.add_argument("--beats-json", default=None, help="For velocity: JSON from `amx beats`")

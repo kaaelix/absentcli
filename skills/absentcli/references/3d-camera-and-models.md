@@ -56,13 +56,16 @@ CLI generator:
 # Single move with 3D <tilt>, <fov>, and shake control
 amx rig --type camera3d --dur 6.0 --width 1080 --height 1080 --move vertigo --preset smooth --shake none -o cam_rig.xml
 
-# Multi-shot camera sequence across the timeline (prevents repetitive dolly-in loops)
+# Multi-shot camera sequence with 3D depth fog and manual focus-blur parameters
 amx rig --type camera3d --dur 10.0 --width 1080 --height 1080 \
-  --sequence "crane-up,whip-right,vertigo,orbit" --shake impact --rack-focus "900,1250,1650" -o cam_seq.xml
+  --sequence "crane-up,whip-right,vertigo,orbit" --shake impact \
+  --focus-strength 0.30 --focus-dof 240 --rack-focus "900,1250,1650" \
+  --fog-color "#ff0a0a12" --fog-near 1400 --fog-far 4500 -o cam_seq.xml
 ```
 
 - **All 14 built-in `--move` presets:** `dolly-in`, `dolly-out`, `crash-zoom`, `pan-left`, `pan-right`, `orbit` (with counter-yaw `<tilt>`), `swoop`, `handheld`, `vertigo` (dolly-zoom combining Z push with `<fov>` widening), `whip-left`, `whip-right`, `crane-up` (vertical rise + downward pitch `<tilt>`), `dutch-push` (roll + yaw + FOV tighten), `rack-focus` (animated `<focus-blur><distance>`).
 - **Shake profiles (`--shake`):** `none` (clean studio moves), `subtle` (default micro-drift), `impact` (brief 120ms decaying drop hit only), `handheld` (organic camera float).
+- **Manual `<focus-blur>` & `<fog>` control:** pass `fog: {color, near_z, far_z}` and `focus_blur: {strength, depth_of_field, distance}` in `amx batch` (`add-rig`, `add`, `set`, `style`), or animate individual channels via `set` / `set-kf` / `set-kfs` using `focus-blur.strength`, `focus-blur.depth-of-field`, `focus-blur.distance`, `fog.color`, `fog.near-z`, `fog.far-z`, `focus-blur.enabled`, `fog.enabled`.
 - **Custom 3D waypoints:** `--waypoints "t:x,y,z,roll[,pitch,yaw,fov];..."`.
 
 ### Camera Shot Grammar (Preventing Repetitive Camera Motion)

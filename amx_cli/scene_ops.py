@@ -1496,6 +1496,62 @@ def _guess_prop_type(value: str, prop: str) -> str:
     return "float"
 
 
+def _norm_argb(val: str) -> str:
+    s = str(val).strip()
+    if s.startswith("#") and len(s) == 7:
+        return "#ff" + s[1:]
+    return s
+
+
+def _ensure_camera_block(layer: ET.Element, block: str, defaults: Dict[str, str], enable_if_new: bool = True) -> ET.Element:
+    el = layer.find(block)
+    if el is None:
+        el = ET.SubElement(layer, block, {"enabled": "true" if enable_if_new else "false"})
+    for child_tag, def_val in defaults.items():
+        if el.find(child_tag) is None:
+            ET.SubElement(el, child_tag, {"value": def_val})
+    return el
+
+
+_CAMERA_SUBPROP_MAP: Dict[str, Tuple[str, str]] = {
+    "focus-blur.strength": ("focus-blur", "strength"),
+    "focus-blur/strength": ("focus-blur", "strength"),
+    "focus_blur.strength": ("focus-blur", "strength"),
+    "focus_strength": ("focus-blur", "strength"),
+    "focus-blur.depth-of-field": ("focus-blur", "depth-of-field"),
+    "focus-blur/depth-of-field": ("focus-blur", "depth-of-field"),
+    "focus-blur.dof": ("focus-blur", "depth-of-field"),
+    "focus-blur/dof": ("focus-blur", "depth-of-field"),
+    "focus_blur.depth_of_field": ("focus-blur", "depth-of-field"),
+    "focus_blur.dof": ("focus-blur", "depth-of-field"),
+    "focus_dof": ("focus-blur", "depth-of-field"),
+    "focus-blur.distance": ("focus-blur", "distance"),
+    "focus-blur/distance": ("focus-blur", "distance"),
+    "focus_blur.distance": ("focus-blur", "distance"),
+    "focus_distance": ("focus-blur", "distance"),
+    "fog.color": ("fog", "color"),
+    "fog/color": ("fog", "color"),
+    "fog_color": ("fog", "color"),
+    "fog.near-z": ("fog", "near-z"),
+    "fog/near-z": ("fog", "near-z"),
+    "fog.near": ("fog", "near-z"),
+    "fog/near": ("fog", "near-z"),
+    "fog.start": ("fog", "near-z"),
+    "fog_near": ("fog", "near-z"),
+    "fog_near_z": ("fog", "near-z"),
+    "fog.far-z": ("fog", "far-z"),
+    "fog/far-z": ("fog", "far-z"),
+    "fog.far": ("fog", "far-z"),
+    "fog/far": ("fog", "far-z"),
+    "fog.end": ("fog", "far-z"),
+    "fog_far": ("fog", "far-z"),
+    "fog_far_z": ("fog", "far-z"),
+}
+
+_FOCUS_BLUR_DEFAULTS = {"strength": "0.22", "depth-of-field": "280.0", "distance": "1250.0"}
+_FOG_DEFAULTS = {"color": "#ff000000", "near-z": "1250.0", "far-z": "3750.0"}
+
+
 def _resolve_or_create_prop_el(
     layer: ET.Element,
     prop: str,
@@ -1514,6 +1570,18 @@ def _resolve_or_create_prop_el(
         ptype = prop_type or _guess_prop_type(value_hint, p)
         el = ET.SubElement(ef, "property", {"name": p, "type": ptype})
         return el, f"effect:{ef.attrib.get('id')}.{p}"
+
+    cam_key = _CAMERA_SUBPROP_MAP.get(p.lower())
+    if cam_key is not None:
+        block, child_tag = cam_key
+        defaults = _FOCUS_BLUR_DEFAULTS if block == "focus-blur" else _FOG_DEFAULTS
+        blk_el = _ensure_camera_block(layer, block, defaults, enable_if_new=True)
+        if blk_el.attrib.get("enabled") == "false":
+            blk_el.attrib["enabled"] = "true"
+        ch = blk_el.find(child_tag)
+        if ch is None:
+            ch = ET.SubElement(blk_el, child_tag)
+        return ch, f"{block}.{child_tag}"
 
     if p in TRANSFORM_CHANNELS:
         tr = layer.find("transform")
@@ -1559,7 +1627,7 @@ def set_layer_property(
     effect_id: Optional[str] = None,
     prop_type: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Set a static property on an existing layer: transform channel, text content, fillColor, attribute, or effect param."""
+    """Set a static property on an existing layer: transform channel, text content, fillColor, camera focus-blur/fog, attribute, or effect param."""
     tree = _load_tree(scene_path)
     root = tree.getroot()
     _, layer, _ = _find_layer(root, layer_id)
@@ -1567,18 +1635,33 @@ def set_layer_property(
         raise ValueError(f"Layer id={layer_id} not found in {scene_path}")
 
     p = prop.strip()
+    pl = p.lower()
     val = str(value)
 
-    if not effect_id and p in ("text", "content"):
+    if not effect_id and pl in ("focus-blur.enabled", "focus-blur/enabled", "focus_blur.enabled"):
+        on = val.strip().lower() not in ("false", "0", "no", "off")
+        blk = _ensure_camera_block(layer, "focus-blur", _FOCUS_BLUR_DEFAULTS, enable_if_new=on)
+        blk.attrib["enabled"] = "true" if on else "false"
+        val = blk.attrib["enabled"]
+        target_desc = "focus-blur.enabled"
+    elif not effect_id and pl in ("fog.enabled", "fog/enabled"):
+        on = val.strip().lower() not in ("false", "0", "no", "off")
+        blk = _ensure_camera_block(layer, "fog", _FOG_DEFAULTS, enable_if_new=on)
+        blk.attrib["enabled"] = "true" if on else "false"
+        val = blk.attrib["enabled"]
+        target_desc = "fog.enabled"
+    elif not effect_id and p in ("text", "content"):
         c = layer.find("content")
         if c is None:
             c = ET.SubElement(layer, "content")
         c.text = val
         target_desc = "content"
-    elif not effect_id and (p in LAYER_ATTR_PROPS or (p == "size" and layer.tag == "text")):
+    elif not effect_id and (p in LAYER_ATTR_PROPS or (p == "size" and layer.tag == "text") or (p == "type" and layer.tag in ("camera", "light"))):
         layer.attrib[p] = val
         target_desc = f"attr.{p}"
     else:
+        if not effect_id and (pl in ("fog.color", "fog/color", "fog_color", "fillcolor", "color")):
+            val = _norm_argb(val)
         el, target_desc = _resolve_or_create_prop_el(layer, p, val, effect_id=effect_id, prop_type=prop_type)
         for kf in list(el.findall("kf")):
             el.remove(kf)
@@ -2140,6 +2223,262 @@ def _apply_layer_styles(layer: ET.Element, op: Dict[str, Any]) -> List[str]:
     return applied
 
 
+def _format_vec2(val: Any, scalar_dup: bool = False) -> str:
+    if isinstance(val, (int, float)):
+        v = float(val)
+        return f"{v:.4f}".rstrip("0").rstrip(".") + ("," + f"{v:.4f}".rstrip("0").rstrip(".") if scalar_dup else ",0")
+    if isinstance(val, (list, tuple)) and len(val) >= 2:
+        a = f"{float(val[0]):.4f}".rstrip("0").rstrip(".") or "0"
+        b = f"{float(val[1]):.4f}".rstrip("0").rstrip(".") or "0"
+        return f"{a},{b}"
+    return str(val).strip()
+
+
+def _apply_inline_transform(
+    layer: ET.Element,
+    op: Dict[str, Any],
+    w: float,
+    h: float,
+    parent_id: Optional[int],
+) -> List[str]:
+    """Apply inline transform fields (x, y, z, scale, rotation, opacity, pivot, tilt/pitch/yaw, skew) to a layer."""
+    applied: List[str] = []
+    has_loc = op.get("x") is not None or op.get("y") is not None or op.get("z") is not None
+    has_tilt = op.get("tilt") is not None or op.get("pitch") is not None or op.get("yaw") is not None or op.get("rotX") is not None or op.get("rotY") is not None
+    has_any = has_loc or has_tilt or any(op.get(k) is not None for k in ("scale", "rotation", "opacity", "pivot", "skew"))
+    if not has_any:
+        return applied
+
+    tr = layer.find("transform")
+    if tr is None:
+        tr = ET.SubElement(layer, "transform")
+
+    if has_loc:
+        def_x = 0.0 if parent_id is not None else w / 2.0
+        def_y = 0.0 if parent_id is not None else h / 2.0
+        def_z = -1250.0 if layer.tag == "camera" else 0.0
+        cur_loc = tr.find("location")
+        if cur_loc is not None and "value" in cur_loc.attrib:
+            parts = [p.strip() for p in cur_loc.attrib["value"].split(",")]
+            try:
+                if len(parts) >= 2:
+                    def_x, def_y = float(parts[0]), float(parts[1])
+                if len(parts) >= 3:
+                    def_z = float(parts[2])
+            except ValueError:
+                pass
+        lx = float(op["x"]) if op.get("x") is not None else def_x
+        ly = float(op["y"]) if op.get("y") is not None else def_y
+        lz = float(op["z"]) if op.get("z") is not None else def_z
+        loc_el = cur_loc if cur_loc is not None else ET.SubElement(tr, "location")
+        for kf in list(loc_el.findall("kf")):
+            loc_el.remove(kf)
+        loc_el.attrib["value"] = f"{lx:.2f},{ly:.2f},{lz:.2f}"
+        if abs(lz) > 1e-3 and layer.tag not in ("camera", "light", "nullobj", "audio"):
+            layer.attrib["threeD"] = "true"
+        applied.append("location")
+
+    if op.get("scale") is not None:
+        sc_el = tr.find("scale") or ET.SubElement(tr, "scale")
+        for kf in list(sc_el.findall("kf")):
+            sc_el.remove(kf)
+        sc_el.attrib["value"] = _format_vec2(op["scale"], scalar_dup=True)
+        applied.append("scale")
+
+    if op.get("rotation") is not None:
+        rot_el = tr.find("rotation") or ET.SubElement(tr, "rotation")
+        for kf in list(rot_el.findall("kf")):
+            rot_el.remove(kf)
+        rot_v = op["rotation"]
+        rot_el.attrib["value"] = f"{float(rot_v):.2f}" if isinstance(rot_v, (int, float)) else str(rot_v)
+        applied.append("rotation")
+
+    if op.get("opacity") is not None:
+        op_el = tr.find("opacity") or ET.SubElement(tr, "opacity")
+        for kf in list(op_el.findall("kf")):
+            op_el.remove(kf)
+        ov = op["opacity"]
+        op_el.attrib["value"] = f"{float(ov):.4f}".rstrip("0").rstrip(".") or "0" if isinstance(ov, (int, float)) else str(ov)
+        applied.append("opacity")
+
+    if op.get("pivot") is not None:
+        pv_el = tr.find("pivot") or ET.SubElement(tr, "pivot")
+        for kf in list(pv_el.findall("kf")):
+            pv_el.remove(kf)
+        pv_el.attrib["value"] = _format_vec2(op["pivot"], scalar_dup=False)
+        applied.append("pivot")
+
+    if has_tilt:
+        tl_el = tr.find("tilt") or ET.SubElement(tr, "tilt")
+        for kf in list(tl_el.findall("kf")):
+            tl_el.remove(kf)
+        if op.get("tilt") is not None:
+            tl_el.attrib["value"] = _format_vec2(op["tilt"], scalar_dup=False)
+        else:
+            px = float(op.get("pitch", op.get("rotX", 0.0)))
+            py = float(op.get("yaw", op.get("rotY", 0.0)))
+            tl_el.attrib["value"] = f"{px:.2f},{py:.2f}"
+        if layer.tag not in ("camera", "light", "nullobj", "audio"):
+            layer.attrib["threeD"] = "true"
+        applied.append("tilt")
+
+    if op.get("skew") is not None:
+        sk_el = tr.find("skew") or ET.SubElement(tr, "skew")
+        for kf in list(sk_el.findall("kf")):
+            sk_el.remove(kf)
+        sk_el.attrib["value"] = _format_vec2(op["skew"], scalar_dup=False)
+        applied.append("skew")
+
+    return applied
+
+
+def _apply_camera_blocks(layer: ET.Element, op: Dict[str, Any]) -> List[str]:
+    """Apply camera-specific settings (`fov`, `camera_type`, `focus_blur`, `fog`, or flat shorthand keys) to a `<camera>` element."""
+    applied: List[str] = []
+    if op.get("camera_type") is not None or op.get("projection") is not None:
+        layer.attrib["type"] = str(op.get("camera_type", op.get("projection")))
+        applied.append("type")
+    if op.get("fov") is not None:
+        fov_el = layer.find("fov") or ET.SubElement(layer, "fov")
+        for kf in list(fov_el.findall("kf")):
+            fov_el.remove(kf)
+        fov_el.attrib["value"] = f"{float(op['fov']):.2f}"
+        applied.append("fov")
+
+    fb = op.get("focus_blur")
+    has_fb_flat = any(op.get(k) is not None for k in ("focus_strength", "focus_dof", "focus_distance"))
+    if fb is not None or has_fb_flat:
+        fb_dict = fb if isinstance(fb, dict) else {}
+        fb_on = bool(fb) if isinstance(fb, bool) else bool(fb_dict.get("enabled", True))
+        blk = _ensure_camera_block(layer, "focus-blur", _FOCUS_BLUR_DEFAULTS, enable_if_new=fb_on)
+        blk.attrib["enabled"] = "true" if fb_on else "false"
+        s_val = fb_dict.get("strength", op.get("focus_strength"))
+        d_val = fb_dict.get("depth_of_field", fb_dict.get("depth-of-field", fb_dict.get("dof", op.get("focus_dof"))))
+        dist_val = fb_dict.get("distance", op.get("focus_distance"))
+        if s_val is not None:
+            el = blk.find("strength") or ET.SubElement(blk, "strength")
+            for kf in list(el.findall("kf")):
+                el.remove(kf)
+            el.attrib["value"] = f"{float(s_val):.3f}"
+        if d_val is not None:
+            el = blk.find("depth-of-field") or ET.SubElement(blk, "depth-of-field")
+            for kf in list(el.findall("kf")):
+                el.remove(kf)
+            el.attrib["value"] = f"{float(d_val):.1f}"
+        if dist_val is not None:
+            el = blk.find("distance") or ET.SubElement(blk, "distance")
+            for kf in list(el.findall("kf")):
+                el.remove(kf)
+            el.attrib["value"] = f"{float(dist_val):.1f}"
+        applied.append("focus-blur")
+
+    fg = op.get("fog")
+    has_fg_flat = any(op.get(k) is not None for k in ("fog_color", "fog_near", "fog_near_z", "fog_far", "fog_far_z"))
+    if fg is not None or has_fg_flat:
+        fg_dict = fg if isinstance(fg, dict) else {}
+        fg_on = bool(fg) if isinstance(fg, bool) else bool(fg_dict.get("enabled", True))
+        blk = _ensure_camera_block(layer, "fog", _FOG_DEFAULTS, enable_if_new=fg_on)
+        blk.attrib["enabled"] = "true" if fg_on else "false"
+        c_val = fg_dict.get("color", op.get("fog_color"))
+        n_val = fg_dict.get("near_z", fg_dict.get("near-z", fg_dict.get("near", fg_dict.get("start", op.get("fog_near", op.get("fog_near_z"))))))
+        f_val = fg_dict.get("far_z", fg_dict.get("far-z", fg_dict.get("far", fg_dict.get("end", op.get("fog_far", op.get("fog_far_z"))))))
+        if c_val is not None:
+            el = blk.find("color") or ET.SubElement(blk, "color")
+            for kf in list(el.findall("kf")):
+                el.remove(kf)
+            el.attrib["value"] = _norm_argb(str(c_val))
+        if n_val is not None:
+            el = blk.find("near-z") or ET.SubElement(blk, "near-z")
+            for kf in list(el.findall("kf")):
+                el.remove(kf)
+            el.attrib["value"] = f"{float(n_val):.1f}"
+        if f_val is not None:
+            el = blk.find("far-z") or ET.SubElement(blk, "far-z")
+            for kf in list(el.findall("kf")):
+                el.remove(kf)
+            el.attrib["value"] = f"{float(f_val):.1f}"
+        applied.append("fog")
+
+    return applied
+
+
+def set_scene_attributes(
+    scene_path: Path,
+    out_path: Path,
+    title: Optional[str] = None,
+    bgcolor: Optional[str] = None,
+    total_time: Optional[int] = None,
+    dur: Optional[float] = None,
+    width: Optional[int] = None,
+    height: Optional[int] = None,
+    export_width: Optional[int] = None,
+    export_height: Optional[int] = None,
+    fps: Optional[float] = None,
+    depth_order: Optional[bool] = None,
+    depth_sort: Optional[str] = None,
+    precompose: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Update root `<scene>` attributes (bgcolor, totalTime/dur, width/height, exportWidth/exportHeight, fps, title, depthOrder, depthSort, precompose)."""
+    tree = _load_tree(scene_path)
+    root = tree.getroot()
+    updated: Dict[str, Any] = {}
+
+    if title is not None:
+        root.attrib["title"] = str(title)
+        updated["title"] = root.attrib["title"]
+    if bgcolor is not None:
+        root.attrib["bgcolor"] = _norm_argb(str(bgcolor))
+        updated["bgcolor"] = root.attrib["bgcolor"]
+    if total_time is not None:
+        root.attrib["totalTime"] = str(max(1, int(total_time)))
+        updated["totalTime"] = int(root.attrib["totalTime"])
+    elif dur is not None:
+        root.attrib["totalTime"] = str(max(1, int(round(float(dur) * 1000.0))))
+        updated["totalTime"] = int(root.attrib["totalTime"])
+    if width is not None:
+        w_i = max(1, int(width))
+        root.attrib["width"] = str(w_i)
+        updated["width"] = w_i
+        if export_width is None and "exportWidth" in root.attrib:
+            root.attrib["exportWidth"] = str(w_i)
+            updated["exportWidth"] = w_i
+    if height is not None:
+        h_i = max(1, int(height))
+        root.attrib["height"] = str(h_i)
+        updated["height"] = h_i
+        if export_height is None and "exportHeight" in root.attrib:
+            root.attrib["exportHeight"] = str(h_i)
+            updated["exportHeight"] = h_i
+    if export_width is not None:
+        root.attrib["exportWidth"] = str(max(1, int(export_width)))
+        updated["exportWidth"] = int(root.attrib["exportWidth"])
+    if export_height is not None:
+        root.attrib["exportHeight"] = str(max(1, int(export_height)))
+        updated["exportHeight"] = int(root.attrib["exportHeight"])
+    if fps is not None:
+        fps_f = float(fps)
+        root.attrib["fps"] = str(int(fps_f)) if abs(fps_f - round(fps_f)) < 1e-6 else f"{fps_f:.3f}".rstrip("0").rstrip(".")
+        updated["fps"] = fps_f
+    if depth_order is not None:
+        on = depth_order if isinstance(depth_order, bool) else str(depth_order).strip().lower() not in ("false", "0", "no", "off")
+        root.attrib["depthOrder"] = "true" if on else "false"
+        updated["depthOrder"] = on
+    if depth_sort is not None:
+        ds = str(depth_sort).strip().lower()
+        if ds == "piece":
+            root.attrib["depthSort"] = "piece"
+            updated["depthSort"] = "piece"
+        else:
+            root.attrib.pop("depthSort", None)
+            updated["depthSort"] = "layer"
+    if precompose is not None:
+        root.attrib["precompose"] = str(precompose)
+        updated["precompose"] = root.attrib["precompose"]
+
+    _write_xml(tree, out_path)
+    return {"action": "set-scene", "updated": updated, "output": str(out_path)}
+
+
 def _add_svg_or_path_in_tree(tree: ET.ElementTree, op: Dict[str, Any]) -> Dict[str, Any]:
     """Insert a custom SVG vector path (`d` / `path_data`) or external `.svg` file directly into the scene tree."""
     from .android_tools import import_svg_to_xml
@@ -2182,12 +2521,9 @@ def _add_svg_or_path_in_tree(tree: ET.ElementTree, op: Dict[str, Any]) -> Dict[s
         lx = float(op["x"]) if op.get("x") is not None else (0.0 if parent_id is not None else w / 2.0)
         ly = float(op["y"]) if op.get("y") is not None else (0.0 if parent_id is not None else h / 2.0)
         ET.SubElement(tr, "location", {"value": f"{lx:.2f},{ly:.2f},{lz:.2f}"})
-        if op.get("scale") is not None:
-            sc_v = op["scale"]
-            sc_str = f"{sc_v},{sc_v}" if isinstance(sc_v, (int, float)) else str(sc_v)
-            ET.SubElement(tr, "scale", {"value": sc_str})
+        _apply_inline_transform(el, op, float(w), float(h), int(parent_id) if parent_id is not None else None)
         if fill_type == "color":
-            ET.SubElement(el, "fillColor", {"value": str(op.get("fill_color") or op.get("color") or "#ffffffff")})
+            ET.SubElement(el, "fillColor", {"value": _norm_argb(str(op.get("fill_color") or op.get("color") or "#ffffffff"))})
         p_attrs = {"d": str(raw_d)}
         if op.get("closed") is not None:
             p_attrs["closed"] = "true" if op["closed"] else "false"
@@ -2207,17 +2543,7 @@ def _add_svg_or_path_in_tree(tree: ET.ElementTree, op: Dict[str, Any]) -> Dict[s
             el.attrib["threeD"] = "true"
         if op.get("blending"):
             el.attrib["blending"] = str(op["blending"])
-        if op.get("x") is not None or op.get("y") is not None or op.get("z") is not None:
-            tr = el.find("transform") or ET.SubElement(el, "transform")
-            loc = tr.find("location") or ET.SubElement(tr, "location")
-            lx = float(op.get("x", 0.0 if parent_id is not None else w / 2.0))
-            ly = float(op.get("y", 0.0 if parent_id is not None else h / 2.0))
-            loc.attrib["value"] = f"{lx:.2f},{ly:.2f},{lz:.2f}"
-        if op.get("scale") is not None:
-            tr = el.find("transform") or ET.SubElement(el, "transform")
-            sc = tr.find("scale") or ET.SubElement(tr, "scale")
-            sc_v = op["scale"]
-            sc.attrib["value"] = f"{sc_v},{sc_v}" if isinstance(sc_v, (int, float)) else str(sc_v)
+        _apply_inline_transform(el, op, float(w), float(h), int(parent_id) if parent_id is not None else None)
         _apply_layer_styles(el, op)
         root.append(el)
     else:
@@ -2299,10 +2625,28 @@ def apply_batch_ops(
             act = str(op.get("action", "")).strip().lower()
             r: Dict[str, Any]
 
-            if act == "add":
+            if act == "set-scene":
+                r = set_scene_attributes(
+                    scene_path,
+                    out_path,
+                    title=op.get("title"),
+                    bgcolor=op.get("bgcolor", op.get("bg")),
+                    total_time=int(op["totalTime"]) if op.get("totalTime") is not None else (int(op["total_time"]) if op.get("total_time") is not None else None),
+                    dur=float(op["dur"]) if op.get("dur") is not None else None,
+                    width=int(op["width"]) if op.get("width") is not None else None,
+                    height=int(op["height"]) if op.get("height") is not None else None,
+                    export_width=int(op["exportWidth"]) if op.get("exportWidth") is not None else (int(op["export_width"]) if op.get("export_width") is not None else None),
+                    export_height=int(op["exportHeight"]) if op.get("exportHeight") is not None else (int(op["export_height"]) if op.get("export_height") is not None else None),
+                    fps=float(op["fps"]) if op.get("fps") is not None else None,
+                    depth_order=op.get("depthOrder") if op.get("depthOrder") is not None else op.get("depth_order"),
+                    depth_sort=op.get("depthSort") if op.get("depthSort") is not None else op.get("depth_sort"),
+                    precompose=op.get("precompose"),
+                )
+            elif act == "add":
                 font_val = op.get("font")
                 f_path = op.get("font_path") or (font_val if font_val and (str(font_val).endswith((".ttf", ".otf")) or "/" in str(font_val) or "\\" in str(font_val)) else None)
                 f_fam = op.get("font_family") or (font_val if font_val and not f_path else None)
+                pid_add = int(op["parent_id"]) if op.get("parent_id") is not None else None
                 r = add_layer(
                     scene_path, out_path,
                     kind=str(op.get("kind", "shape")),
@@ -2312,12 +2656,12 @@ def apply_batch_ops(
                     src=op.get("src"),
                     text=op.get("text"),
                     shape=str(op.get("shape", ".rect")),
-                    color=str(op.get("color", "#ffffffff")),
+                    color=_norm_argb(str(op.get("color", "#ffffffff"))),
                     font_path=f_path,
                     font_family=f_fam,
                     font_size=float(op.get("font_size", 72.0)),
                     blending=op.get("blending"),
-                    parent_id=int(op["parent_id"]) if op.get("parent_id") is not None else None,
+                    parent_id=pid_add,
                     three_d=bool(op.get("three_d", False)),
                     layer_id=int(op["id"]) if op.get("id") is not None else None,
                     insert_index=int(op["insert_index"]) if op.get("insert_index") is not None else None,
@@ -2327,19 +2671,32 @@ def apply_batch_ops(
                     keep_pitch=bool(op.get("keep_pitch", True)),
                 )
                 nid_add = int(r["id"])
-                if op.get("x") is not None or op.get("y") is not None or op.get("z") is not None:
-                    lx = float(op.get("x", 0.0))
-                    ly = float(op.get("y", 0.0))
-                    lz = float(op.get("z", 0.0))
-                    set_layer_property(scene_path, out_path, nid_add, "location", f"{lx:.2f},{ly:.2f},{lz:.2f}")
                 for extra_k in ("size", "align", "speed", "inTime", "outTime", "wrapWidth"):
                     if op.get(extra_k) is not None:
                         set_layer_property(scene_path, out_path, nid_add, extra_k, str(op[extra_k]))
-                _, added_el, _ = _find_layer(tree_mem.getroot(), nid_add)
+                root_mem = tree_mem.getroot()
+                _, added_el, _ = _find_layer(root_mem, nid_add)
                 if added_el is not None:
+                    tr_applied = _apply_inline_transform(
+                        added_el, op,
+                        float(root_mem.attrib.get("width", 1080)),
+                        float(root_mem.attrib.get("height", 1080)),
+                        pid_add,
+                    )
+                    if tr_applied:
+                        r["transform"] = tr_applied
                     styles_applied = _apply_layer_styles(added_el, op)
                     if styles_applied:
                         r["styles"] = styles_applied
+                    if added_el.tag == "camera":
+                        cam_applied = _apply_camera_blocks(added_el, op)
+                        if cam_applied:
+                            r["camera"] = cam_applied
+                    for ef_spec in list(op.get("effects") or []):
+                        eid = ef_spec.get("effect") or ef_spec.get("id")
+                        if eid:
+                            ef_params = {str(k): str(v) for k, v in (ef_spec.get("params") or {}).items()}
+                            add_effect_to_layer(scene_path, out_path, nid_add, str(eid), ef_params)
             elif act in ("add-svg", "add-path"):
                 r = _add_svg_or_path_in_tree(tree_mem, op)
             elif act == "style":
@@ -2347,7 +2704,10 @@ def apply_batch_ops(
                 _, sty_el, _ = _find_layer(tree_mem.getroot(), tid_s)
                 if sty_el is None:
                     raise ValueError(f"Layer id={tid_s} not found for 'style'.")
-                r = {"action": "style", "layerId": tid_s, "styles": _apply_layer_styles(sty_el, op)}
+                applied_s = _apply_layer_styles(sty_el, op)
+                if sty_el.tag == "camera":
+                    applied_s.extend(_apply_camera_blocks(sty_el, op))
+                r = {"action": "style", "layerId": tid_s, "styles": applied_s}
             elif act == "add-fx":
                 params = {str(k): str(v) for k, v in (op.get("params") or {}).items()}
                 r = add_effect_to_layer(scene_path, out_path, int(op["id"]), str(op["effect"]), params)
@@ -2357,15 +2717,19 @@ def apply_batch_ops(
             elif act == "set":
                 prop_n = str(op.get("prop", ""))
                 style_keys = {"corner_radius", "fill_type", "fill_color", "gradient", "stroke_color", "stroke_width", "border_color", "border_width", "shadow"}
-                if prop_n in style_keys or any(k in op for k in style_keys):
+                cam_block_keys = {"fog", "focus_blur", "camera_type", "projection"}
+                if prop_n in style_keys or any(k in op for k in style_keys) or prop_n in cam_block_keys or any(k in op for k in cam_block_keys):
                     tid_s = int(op["id"])
                     _, sty_el, _ = _find_layer(tree_mem.getroot(), tid_s)
                     if sty_el is None:
                         raise ValueError(f"Layer id={tid_s} not found for 'set'.")
                     sty_op = dict(op)
-                    if prop_n in style_keys and "value" in op:
+                    if (prop_n in style_keys or prop_n in cam_block_keys) and "value" in op:
                         sty_op[prop_n] = op["value"]
-                    r = {"action": "set", "layerId": tid_s, "styles": _apply_layer_styles(sty_el, sty_op)}
+                    applied_all = _apply_layer_styles(sty_el, sty_op)
+                    if sty_el.tag == "camera":
+                        applied_all.extend(_apply_camera_blocks(sty_el, sty_op))
+                    r = {"action": "set", "layerId": tid_s, "applied": applied_all}
                 else:
                     r = set_layer_property(
                         scene_path, out_path, int(op["id"]), prop_n, str(op["value"]),
@@ -2438,12 +2802,35 @@ def apply_batch_ops(
                     else:
                         raw_wps = op.get("waypoints") or [[0, 0, 0, 0, 0], [1, 0, 0, -400, 0]]
                         wps = [tuple(float(v) for v in wp) for wp in raw_wps]
+                    fb_opt = op.get("focus_blur")
+                    if fb_opt is None and any(op.get(k) is not None for k in ("focus_strength", "focus_dof", "focus_distance")):
+                        fb_opt = {}
+                    if isinstance(fb_opt, dict):
+                        fb_opt = dict(fb_opt)
+                        if op.get("focus_strength") is not None:
+                            fb_opt.setdefault("strength", op["focus_strength"])
+                        if op.get("focus_dof") is not None:
+                            fb_opt.setdefault("depth_of_field", op["focus_dof"])
+                        if op.get("focus_distance") is not None:
+                            fb_opt.setdefault("distance", op["focus_distance"])
+                    fog_opt = op.get("fog")
+                    if fog_opt is None and any(op.get(k) is not None for k in ("fog_color", "fog_near", "fog_near_z", "fog_far", "fog_far_z")):
+                        fog_opt = {}
+                    if isinstance(fog_opt, dict):
+                        fog_opt = dict(fog_opt)
+                        if op.get("fog_color") is not None:
+                            fog_opt.setdefault("color", op["fog_color"])
+                        if op.get("fog_near") is not None or op.get("fog_near_z") is not None:
+                            fog_opt.setdefault("near_z", op.get("fog_near", op.get("fog_near_z")))
+                        if op.get("fog_far") is not None or op.get("fog_far_z") is not None:
+                            fog_opt.setdefault("far_z", op.get("fog_far", op.get("fog_far_z")))
                     rig = build_camera3d_rig(
                         wps, dur_sec=dur_s, width=w, height=h, fov=float(op.get("fov", 45.0)),
                         camera_z=cam_z, preset=str(op.get("preset", "smooth")),
                         with_shake_null=str(op.get("shake_mode", "subtle")) != "none",
                         with_focus_blur=bool(op.get("with_focus_blur", True)),
                         base_id=base_id, shake_mode=str(op.get("shake_mode", "subtle")), rack_focus=rack,
+                        focus_blur=fb_opt, fog=fog_opt,
                     )
                 else:
                     beats = [float(b) for b in (op.get("beats_ms") or [0, 500, 1000, 1500])]
