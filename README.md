@@ -6,7 +6,7 @@ Uses the C++20 + Skia renderer from [Comett1225/AbsentMotion](https://github.com
 
 ![Kinetic typography demo rendered with amx-cli](examples/demo.webp)
 
-*Kinetic typography rendered with `amx-cli` (4 iterations, muted preview; full muted clip in [examples/demo.mp4](examples/demo.mp4)).*
+*Kinetic typography rendered with `amx-cli` using Gemini 4 Neon (4 revisions).*
 
 ## Layout
 
