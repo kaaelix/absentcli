@@ -1,0 +1,27 @@
+{
+  "name": "absentcli",
+  "displayName": "absentcli",
+  "version": "0.2.0",
+  "description": "Headless AbsentMotion & Alight Motion XML CLI, 61-tool MCP server, strict batch routing rules, and direct-XML edit guard.",
+  "author": {
+    "name": "Kaaelix",
+    "url": "https://github.com/kaaelix"
+  },
+  "homepage": "https://github.com/kaaelix/absentcli",
+  "repository": "https://github.com/kaaelix/absentcli",
+  "license": "Apache-2.0",
+  "keywords": [
+    "absentmotion",
+    "alight-motion",
+    "motion-graphics",
+    "skia",
+    "xml",
+    "video",
+    "mcp"
+  ],
+  "suggestedPrompts": [
+    "Inspect scene.xml hierarchy with amx view --tree and run a full-timeline audit",
+    "Build a 3D camera + kinetic typography scene from scratch using amx batch --init --validate",
+    "Export scene.xml to Alight Motion Official XML and .amproj package"
+  ]
+}

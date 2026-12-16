@@ -2416,6 +2416,34 @@ def cmd_mcp(_args: argparse.Namespace) -> int:
     return run_stdio_server()
 
 
+def cmd_install_plugin(args: argparse.Namespace) -> int:
+    from .plugin_installer import install_targets
+    if args.all:
+        tgts: Optional[List[str]] = ["all"]
+    elif args.target:
+        tgts = [t.strip() for t in args.target.split(",") if t.strip()]
+    elif args.workspace:
+        tgts = None
+    else:
+        tgts = ["auto"]
+    res = install_targets(
+        targets=tgts,
+        workspace=Path(args.workspace) if args.workspace else None,
+        uninstall=bool(args.uninstall),
+    )
+    if args.json:
+        print(json.dumps(res, indent=2))
+    else:
+        verb = "Uninstalled" if args.uninstall else "Installed"
+        print(f"[amx plugin] {verb} integrations (amx={res['amxCommand']}):")
+        for tgt, files in res.get("targets", {}).items():
+            print(f"  - {tgt:12s}: {len(files)} item(s) ({', '.join(files[:3])}{'...' if len(files) > 3 else ''})")
+        if res.get("workspace"):
+            ws = res["workspace"]
+            print(f"  - workspace   : {ws['path']} ({len(ws['files'])} item(s))")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="amx", description="Headless CLI and MCP Server for AbsentMotion XML Rendering.")
     ap.add_argument("--version", action="version", version=f"amx {__version__}")
@@ -3171,6 +3199,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("mcp", help="Start stdio JSON-RPC 2.0 MCP Server exposing all amx tools to AI agents")
     p.set_defaults(func=cmd_mcp)
+
+    p = sub.add_parser("install-plugin", help="Install absentcli plugin, mandatory routing rules, skills, and MCP across AI coding CLIs")
+    p.add_argument("--target", default="", help="Comma-separated CLIs: auto (default), all, antigravity, claude, codex, gemini, cursor, opencode, windsurf")
+    p.add_argument("--all", action="store_true", help="Install for all supported AI coding CLIs")
+    p.add_argument("--workspace", default="", help="Also install project-scoped rules/plugin/MCP into a workspace directory")
+    p.add_argument("--uninstall", action="store_true", help="Remove absentcli plugin/rules/MCP blocks cleanly")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_install_plugin)
 
     return ap
 

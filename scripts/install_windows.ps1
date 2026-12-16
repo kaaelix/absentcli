@@ -1,7 +1,12 @@
 param(
     [switch]$Pip,
     [switch]$Skill,
-    [string]$SkillDir = ""
+    [string]$SkillDir = "",
+    [switch]$Plugin,
+    [switch]$All,
+    [string]$Target = "auto",
+    [string]$Workspace = "",
+    [switch]$Uninstall
 )
 
 $ErrorActionPreference = "Stop"
@@ -34,6 +39,17 @@ if ($Skill -or $SkillDir -ne "") {
     if (Test-Path $dst) { Remove-Item -Recurse -Force $dst }
     Copy-Item -Recurse -Force (Join-Path $Root "skills\absentcli") $dst
     Write-Host "[amx install] Installed skill -> $dst"
+}
+
+if ($Plugin -or $All -or $Workspace -ne "" -or $Uninstall -or $Target -ne "auto") {
+    $py = if (Get-Command py.exe -ErrorAction SilentlyContinue) { "py" } else { "python" }
+    $effTarget = if ($All) { "all" } else { $Target }
+    $pArgs = @("-m", "amx_cli", "install-plugin", "--target", $effTarget)
+    if ($Workspace -ne "") { $pArgs += @("--workspace", $Workspace) }
+    if ($Uninstall) { $pArgs += "--uninstall" }
+    $env:PYTHONPATH = $Root
+    & $py @pArgs
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
 Write-Host "[amx install] Test: amx --version"

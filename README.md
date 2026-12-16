@@ -57,7 +57,7 @@ cd absentcli
 
 ## Usage
 
-Run `amx --help` for all 60 commands, or `amx <command> --help` for flags.
+Run `amx --help` for all 61 commands, or `amx <command> --help` for flags.
 
 ```bash
 amx create ./proj --res tiktok --fps 60 --dur 12 --media-dir ./clips --audio track.wav
@@ -93,21 +93,47 @@ Render cache is stored in `~/.cache/amx/render_cache/` (`amx cache status | clea
 
 On Windows, point `command` to `amx.cmd` (or `amx` after `install_windows.ps1`).
 
-## AI Skill
+## Plugin & AI Coding CLI Integration
 
-The `skills/absentcli/` folder contains `SKILL.md`, 10 reference docs (all 251 effects, Keyflow curves, 3D cameras, XML schema), and 2 example XMLs.
+`absentcli` ships as a full plugin bundle (`plugin.json`, `mcp_config.json` with eager core tools, `hooks.json` blocking raw `<scene>` XML edits, `rules/AGENTS.md` always-on routing rules, and `skills/absentcli/`) plus native manifests for Claude Code (`.claude-plugin/plugin.json`, `.mcp.json`) and Gemini CLI (`gemini-extension.json`).
+
+Install globally across all detected AI coding CLIs (`antigravity`, `claude`, `codex`, `gemini`, `cursor`, `opencode`, `windsurf`) or into a project workspace:
 
 ```bash
-# Antigravity (Linux / macOS)
-./scripts/install.sh --skill
+# Auto-detect and install plugin + rules + skill + MCP for installed AI CLIs (Linux / macOS)
+./scripts/install.sh --plugin
 
-# Antigravity (Windows PowerShell)
-.\scripts\install_windows.ps1 -Skill
+# Install for ALL supported AI coding CLIs at once
+./scripts/install.sh --all
+# or anytime after amx is on PATH:
+amx install-plugin --all
 
-# Claude Code / Codex / custom skill directory
-cp -r skills/absentcli ~/.claude/skills/absentcli
-cp -r skills/absentcli ~/.codex/skills/absentcli
+# Target specific CLIs or drop workspace-level rules/MCP into a project folder (works in Android/cloud tasks)
+amx install-plugin --target antigravity,claude,codex,gemini,cursor,opencode
+amx install-plugin --workspace /path/to/your/project
+
+# Windows PowerShell
+.\scripts\install_windows.ps1 -Plugin
+.\scripts\install_windows.ps1 -All
+
+# Native CLI extension managers (optional alternatives)
+agy plugin enable absentcli
+gemini extensions link /path/to/absentcli
+claude --plugin-dir /path/to/absentcli
 ```
+
+| AI Coding CLI / IDE | What `amx install-plugin` configures |
+| :--- | :--- |
+| **Antigravity (`agy` / Desktop / IDE)** | `~/.gemini/config/plugins/absentcli/` (`plugin.json`, eager `mcp_config.json`, `hooks.json` XML guard, `rules/AGENTS.md`, `skills/absentcli/`) + enables plugin |
+| **Claude Code (`claude`)** | `~/.claude/skills/absentcli`, managed routing block in `~/.claude/CLAUDE.md`, `amx` stdio server in `~/.claude.json` |
+| **OpenAI Codex (`codex`)** | `~/.codex/skills/absentcli`, managed routing block in `~/.codex/AGENTS.md`, `[mcp_servers.amx]` in `~/.codex/config.toml` |
+| **Gemini CLI (`gemini`)** | `~/.gemini/skills/absentcli`, managed routing block in `~/.gemini/GEMINI.md`, `amx` stdio server in `~/.gemini/settings.json` |
+| **Cursor (`cursor`)** | `~/.cursor/rules/absentcli.mdc` (`alwaysApply: true`) + `amx` stdio server in `~/.cursor/mcp.json` |
+| **OpenCode (`opencode`)** | `~/.config/opencode/skills/absentcli`, `~/.config/opencode/AGENTS.md`, `mcp.amx` in `~/.config/opencode/opencode.json` |
+| **Windsurf** | `~/.codeium/windsurf/memories/global_rules.md` + `~/.codeium/windsurf/mcp_config.json` |
+| **Workspace / Gemini Task (`--workspace`)** | `.agents/plugins/absentcli/`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.mcp.json`, `.cursor/rules/absentcli.mdc`, `.github/copilot-instructions.md` |
+
+Remove any integration cleanly without touching your other settings using `amx install-plugin --all --uninstall` (or `--workspace <dir> --uninstall`).
 
 ## License
 

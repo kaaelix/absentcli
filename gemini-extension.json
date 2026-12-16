@@ -1,0 +1,12 @@
+{
+  "name": "absentcli",
+  "version": "0.2.0",
+  "description": "Headless AbsentMotion & Alight Motion XML CLI and 61-tool MCP server.",
+  "contextFileName": "rules/AGENTS.md",
+  "mcpServers": {
+    "amx": {
+      "command": "amx",
+      "args": ["mcp"]
+    }
+  }
+}

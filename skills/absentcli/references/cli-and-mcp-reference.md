@@ -1,4 +1,4 @@
-# Complete `absentcli` CLI (60 Commands) and MCP (61 Tools) Reference
+# Complete `absentcli` CLI (61 Commands) and MCP (61 Tools) Reference
 
 Global binary: `amx` (Linux/macOS `/usr/local/bin/amx`, Windows `amx.cmd` / `python -m amx_cli`).
 Start the stdio MCP server with `amx mcp`.
@@ -111,4 +111,5 @@ Every frame is hashed from its exact scene state, active layers, media mtimes/si
 | `amx font-convert <in.otf>` | `amx_font_convert` | Convert CFF `.otf` or `.woff` fonts into universal TrueType `.ttf` (`fontTools` `cu2qu`). Flags: `-o <out.ttf>`, `--max-err 1.0`. |
 | `amx setup` | `amx_setup_check` | Audit toolchain, native `amx_render` binary, Python AI packages, disk space, or install missing deps (`--core`, `--build-tools`, `--ai`). |
 | `amx update` | *(CLI only)* | Pull latest upstream AbsentMotion changes and incrementally rebuild `amx_render` (`--no-build` skips compile). |
+| `amx install-plugin` | *(CLI only)* | Install or `--uninstall` the `absentcli` plugin, always-on `AGENTS.md` routing rules, skills, XML guard hook, and `amx mcp` server across AI coding CLIs (`--target auto\|all\|antigravity,claude,codex,gemini,cursor,opencode,windsurf`, `--all`, `--workspace <dir>`). |
 | `amx mcp` | *(server entrypoint)* | Run the 61-tool stdio MCP server. |

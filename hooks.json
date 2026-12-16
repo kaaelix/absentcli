@@ -1,0 +1,16 @@
+{
+  "absentcli-xml-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./scripts/hook_guard.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

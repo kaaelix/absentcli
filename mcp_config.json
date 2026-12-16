@@ -1,0 +1,21 @@
+{
+  "mcpServers": {
+    "amx": {
+      "command": "amx",
+      "args": ["mcp"],
+      "tools": {
+        "amx_batch_layer_ops": { "eager": true },
+        "amx_view_xml": { "eager": true },
+        "amx_effect_info": { "eager": true },
+        "amx_effects_search": { "eager": true },
+        "amx_validate_xml": { "eager": true },
+        "amx_audit_scene": { "eager": true },
+        "amx_render_still": { "eager": true },
+        "amx_render_sheet": { "eager": true },
+        "amx_render_video": { "eager": true },
+        "amx_pack_amproj": { "eager": true },
+        "amx_export_am": { "eager": true }
+      }
+    }
+  }
+}
