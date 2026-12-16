@@ -231,7 +231,7 @@ TOOLS: List[Dict[str, Any]] = [
                 "visual": {"type": "boolean", "default": False},
                 "media_dir": {"type": "string"},
                 "out": {"type": "string", "description": "Optional annotated QA sheet PNG path when visual=true"},
-                "guides": {"type": "string", "enum": ["", "center", "thirds", "tiktok", "reels"], "default": ""},
+                "guides": {"type": "string", "enum": ["center", "thirds", "tiktok", "reels"]},
                 "max_frames": {"type": "integer", "default": 16},
                 "workers": {"type": "integer", "default": 2},
                 "motion": {"type": "boolean", "default": True, "description": "Motion kinematics telemetry: per-frame screen velocity, cut velocity continuity, hard stops, beat sync, motion vs audio energy (text sparklines)"},
@@ -693,8 +693,8 @@ TOOLS: List[Dict[str, Any]] = [
                 "shutter_samples": {"type": "integer", "default": 1},
                 "audio": {"type": "string"},
                 "audio_bitrate": {"type": "string", "default": "192k"},
-                "audio_rate": {"type": "integer", "default": 48000, "enum": [44100, 48000]},
-                "audio_channels": {"type": "integer", "default": 2, "enum": [1, 2]},
+                "audio_rate": {"type": "integer", "default": 48000, "description": "Output audio sample rate in Hz (44100 or 48000)"},
+                "audio_channels": {"type": "integer", "default": 2, "description": "Output audio channel count (1=mono, 2=stereo)"},
                 "loudnorm": {"type": "boolean", "default": False},
                 "start": {"type": "number", "description": "Optional start time in seconds for partial render"},
                 "end": {"type": "number", "description": "Optional end time in seconds for partial render"},
@@ -1994,6 +1994,45 @@ def _call_tool(name: str, args: Dict[str, Any]) -> Any:
     raise ValueError(f"Unknown tool: {name}")
 
 
+def _sanitize_schema_node(node: Any) -> Any:
+    """Ensure every JSON schema node complies with strict LLM API rules (Gemini/OpenAI/Anthropic):
+    no empty strings in enum, no enum on non-string types, no default outside enum.
+    """
+    if isinstance(node, list):
+        return [_sanitize_schema_node(x) for x in node]
+    if not isinstance(node, dict):
+        return node
+    out: Dict[str, Any] = {}
+    for k, v in node.items():
+        out[k] = _sanitize_schema_node(v)
+    if "enum" in out:
+        ev = out["enum"]
+        t = out.get("type")
+        if t != "string" or not isinstance(ev, list):
+            out.pop("enum", None)
+        else:
+            cleaned = [x for x in ev if isinstance(x, str) and x != ""]
+            if cleaned:
+                out["enum"] = cleaned
+                if "default" in out and out["default"] not in cleaned:
+                    out.pop("default", None)
+            else:
+                out.pop("enum", None)
+    return out
+
+
+def get_sanitized_tools() -> List[Dict[str, Any]]:
+    """Return all MCP tool declarations sanitized for Gemini/Vertex/OpenAI/Anthropic FunctionDeclaration APIs."""
+    return [
+        {
+            "name": t["name"],
+            "description": t.get("description", ""),
+            "inputSchema": _sanitize_schema_node(t.get("inputSchema", {"type": "object", "properties": {}})),
+        }
+        for t in TOOLS
+    ]
+
+
 def _send(obj: Dict[str, Any]) -> None:
     sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
     sys.stdout.flush()
@@ -2027,7 +2066,7 @@ def run_stdio_server() -> int:
                 }
             )
         elif method == "tools/list":
-            _send({"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOLS}})
+            _send({"jsonrpc": "2.0", "id": req_id, "result": {"tools": get_sanitized_tools()}})
         elif method == "tools/call":
             tname = params.get("name", "")
             targs = params.get("arguments") or {}

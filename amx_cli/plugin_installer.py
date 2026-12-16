@@ -188,6 +188,17 @@ def _install_antigravity_plugin(root: Path, plugin_dst: Path, amx_cmd: str, home
         standalone_skill = home / ".gemini" / "config" / "skills" / "absentcli"
         if standalone_skill.is_dir():
             _copy_skill(root, standalone_skill)
+        # Refresh any cached MCP tool schema JSONs so updated tool definitions take effect cleanly
+        for cache_dir in (
+            home / ".gemini" / "antigravity-cli" / "mcp" / "absentcli_amx",
+            home / ".gemini" / "antigravity" / "mcp" / "absentcli_amx",
+        ):
+            if cache_dir.is_dir():
+                for jf in cache_dir.glob("*.json"):
+                    try:
+                        jf.unlink()
+                    except OSError:
+                        pass
         cfg_p = home / ".gemini" / "config" / "config.json"
         if cfg_p.parent.is_dir():
             cfg = _load_json(cfg_p)
