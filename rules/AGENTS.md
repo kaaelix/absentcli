@@ -15,7 +15,8 @@ Whenever creating, reading, editing, auditing, packaging, or rendering AbsentMot
 | Read, filter, or search large `.xml` scenes | `amx view <scene.xml> --tree` / `--at` / `--from` `--to` / `--find` (or MCP `amx_view_xml`) |
 | Verify batch action JSON keys or effect parameter names | `amx batch --list-actions`, `amx batch --schema <action>`, `amx effects --info <effect_id>` |
 | Analyze reference video or `.amproj` / `.xml` timing & curves | `amx decompile <source>`, `amx beats <audio>`, `amx palette <image>` |
-| Full-timeline geometry, 3D, contrast, kinematics & pixel QA | `amx validate` -> `amx audit <scene.xml> --visual -o qa.png` -> `amx still` / `amx sheet` |
+| Generate waveform / editorial SVGs or sync transition SFX | `amx vector-gen -o out.svg`, `amx sfx-sync <scene.xml>` (or batch `auto-sfx`) |
+| Full-timeline geometry, anti-slop, TTF glyph, kinematics & pixel QA | `amx validate` -> `amx audit <scene.xml> --visual -o qa.png` -> `amx still` / `amx sheet` / `amx compare` |
 | Render video/audio or package `.amproj` / Alight Motion Official | `amx render`, `amx pack-project`, `amx export-am` |
 
 ## Hard Guardrails
@@ -27,4 +28,7 @@ Whenever creating, reading, editing, auditing, packaging, or rendering AbsentMot
    - Child layers parented to a centered `<nullobj>` use **relative** coordinates (`0.0,0.0,0.0` = parent center); never repeat `(width/2, height/2)` on the child.
    - Shape `size` on `.rect` / `.roundrect` is half-extents (`width/2, height/2` = full canvas).
    - Every `<text>` layer requires `fillType="color"` (enforced automatically by `amx batch`).
-4. **Closed-loop visual verification**: Run `amx audit <scene.xml> --media-dir <assets> --visual -o qa.png` and inspect contact sheets (`amx sheet`) before delivering a final `amx render` or `.amproj`.
+4. **Sharp AI Vision & anti-slop verification**:
+   - Lock a concrete **5-Line Motion Direction Brief** (*Piece, Tone, Visual World from `amx palette`, 1-2 Focal Moments, 1 Signature Motif*) and use varied 3D camera `--choreography` (`orbit_thirds`, `whip_relay`, `editorial_drift`, `dutch_pendulum`) instead of repeating dead-center zooms.
+   - Because LLM `.mp4` readers sample at **1 FPS** and miss 150-300ms transitions, always inspect fast cuts via a tight `0.5-0.6s` Vision-optimal PNG strip (`amx sheet --from <cut-0.25> --to <cut+0.30> --fps 20`, auto-bounded `<= 12 tiles` / `<= 2048px`), inspect typography/CC sharpness via full-res `amx still` (`720p`/`1080p` PNG), and verify revisions via `amx compare v1.xml v2.xml -o diff.png`.
+   - Fix all `amx audit --visual` design, script, and glyph issues (`MISSING_FONT_GLYPHS`, `ARABIC_TRACKING_BROKEN`, `METRONOME_PACING`, `CLONE_TRANSITIONS`, `CLONE_TEXT_REVEALS`, `SHADER_SOUP`, `NON_CONCENTRIC_RADIUS`) before final `amx render` or `.amproj` delivery.

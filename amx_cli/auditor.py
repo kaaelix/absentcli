@@ -1193,8 +1193,8 @@ def audit_scene(
         from .cli import _prepare_scene_for_render, ensure_effects_file, find_render_bin
         from .render_cache import render_frames_cached
 
-        # Pick timestamps covering every flagged moment + even coverage across entire duration
-        cap = max(4, min(24, int(max_frames)))
+        # Pick timestamps covering every flagged moment + even coverage across entire duration (default cap <=12 for crisp Vision inspection)
+        cap = max(4, min(16, int(max_frames)))
         issue_times = sorted({int(it["timeMs"]) for it in issues if it.get("timeMs") is not None})
         even_times = [int(round(total_ms * i / max(1, cap - 1))) for i in range(cap)]
         picked: List[int] = []
@@ -1243,17 +1243,27 @@ def audit_scene(
 
             sheet_path_str = None
             if out_sheet and frames:
-                cols = min(4, len(frames))
-                tile_w = 340
+                from PIL import ImageFont
+                from .media_tools import compute_vision_sheet_layout
+
                 first = Image.open(frames[0][1]).convert("RGB")
-                tile_h = max(64, int(round(tile_w * first.height / max(1, first.width))))
-                rows = math.ceil(len(frames) / cols)
-                canvas = Image.new("RGB", (cols * tile_w, rows * tile_h), (14, 14, 18))
+                vlay = compute_vision_sheet_layout(len(frames), first.width, first.height)
+                cols = vlay["cols"]
+                tile_w = vlay["tileWidth"]
+                tile_h = vlay["tileHeight"]
+                rows = vlay["rows"]
+                pad = 3
+                canvas = Image.new("RGB", (cols * tile_w + (cols + 1) * pad, rows * tile_h + (rows + 1) * pad), (18, 20, 26))
                 draw = ImageDraw.Draw(canvas)
+                font_sz = max(13, min(19, tile_w // 25))
+                try:
+                    bfont = ImageFont.load_default(size=font_sz)
+                except TypeError:
+                    bfont = ImageFont.load_default()
                 for idx, (t_sec, fp) in enumerate(frames):
                     t_ms = int(round(t_sec * 1000.0))
                     r_i, c_i = divmod(idx, cols)
-                    x, y = c_i * tile_w, r_i * tile_h
+                    x, y = pad + c_i * (tile_w + pad), pad + r_i * (tile_h + pad)
                     im = Image.open(fp).convert("RGB").resize((tile_w, tile_h), Image.Resampling.LANCZOS)
                     boxes: List[Tuple[float, float, float, float, str]] = []
                     for bt, blist in flagged_boxes_by_t.items():
@@ -1263,8 +1273,9 @@ def audit_scene(
                     badge = ",".join(p_codes[:2]) if p_codes else (f"{len(boxes)} GEOM WARN" if boxes else None)
                     guided = draw_guides_on_pil(im, mode=guide_mode, flagged_boxes=boxes or None, src_width=W, src_height=H, badge=badge)
                     canvas.paste(guided, (x, y))
-                    draw.rectangle([x + 4, y + 4, x + 120, y + 24], fill=(0, 0, 0))
-                    draw.text((x + 8, y + 8), f"{t_sec:.2f}s ({t_ms}ms)", fill=(255, 255, 255))
+                    lbl_t = f"#{idx + 1:02d} {t_sec:.2f}s"
+                    draw.rectangle([x + 6, y + 6, x + 18 + len(lbl_t) * (font_sz // 2 + 2), y + 14 + font_sz], fill=(8, 10, 14))
+                    draw.text((x + 12, y + 9), lbl_t, fill=(255, 255, 255), font=bfont)
                 out_sheet = Path(out_sheet)
                 out_sheet.parent.mkdir(parents=True, exist_ok=True)
                 canvas.save(out_sheet)

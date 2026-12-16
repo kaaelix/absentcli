@@ -296,16 +296,19 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "amx_render_sheet",
-        "description": "Render a multi-FPS contact sheet PNG (default 6 FPS) across a time window to audit fast transitions and motion blur. Pass return_image=true to receive inline base64 PNG.",
+        "description": "Render a Vision-optimal multi-FPS contact sheet PNG (auto-bounded <=2048px, max 12 crisp tiles/sheet by default so AI Vision never crushes detail). For 18-24 FPS transition inspection, query a tight 0.5-0.7s cut window. Pass return_image=true to receive inline base64 PNG.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "scene": {"type": "string"},
                 "start": {"type": "number", "default": 0.0},
-                "end": {"type": "number", "default": 3.0},
+                "end": {"type": "number", "default": 2.0},
                 "fps": {"type": "number", "default": 6.0},
-                "cols": {"type": "integer", "default": 4},
-                "tile_width": {"type": "integer", "default": 360},
+                "cols": {"type": "integer", "default": 0, "description": "0 = auto aspect-aware Vision-optimal grid"},
+                "tile_width": {"type": "integer", "default": 0, "description": "0 = auto maximize tile resolution within <=2048px Vision budget"},
+                "max_tiles": {"type": "integer", "default": 12, "description": "Max tiles per sheet (default 12 prevents tiny unreadable thumbnails; 0 = uncapped)"},
+                "split_pages": {"type": "boolean", "default": False, "description": "Split >max_tiles windows across numbered multi-page PNGs"},
+                "guides": {"type": "string", "enum": ["center", "thirds", "tiktok", "reels"]},
                 "out": {"type": "string"},
                 "media_dir": {"type": "string"},
                 "extra_effects": {"type": "array", "items": {"type": "string"}},
@@ -1378,27 +1381,31 @@ def _call_tool(name: str, args: Dict[str, Any]) -> Any:
             res_out["_mcpImagePath"] = args["out"]
         return res_out
     if name == "amx_render_sheet":
-        cmd_sheet(
-            _NS(
-                scene=args["scene"],
-                start=float(args.get("start", 0.0)),
-                end=float(args.get("end", 3.0)),
-                fps=float(args.get("fps", 6.0)),
-                cols=int(args.get("cols", 4)),
-                tile_width=int(args.get("tile_width", 360)),
-                out=args["out"],
-                media_dir=args.get("media_dir"),
-                extra_effects=args.get("extra_effects") or [],
-                width=int(args.get("width", 0)),
-                height=int(args.get("height", 0)),
-                fast_blur=bool(args.get("fast_blur", False)),
-                no_cache=bool(args.get("no_cache", False)),
-                no_migrate=bool(args.get("no_migrate", False)),
-                cache_dir=args.get("cache_dir"),
-                workers=int(args.get("workers", 0)),
-            )
+        ns_sh = _NS(
+            scene=args["scene"],
+            start=float(args.get("start", 0.0)),
+            end=float(args.get("end", 2.0)),
+            fps=float(args.get("fps", 6.0)),
+            cols=int(args.get("cols", 0)),
+            tile_width=int(args.get("tile_width", 0)),
+            max_tiles=int(args.get("max_tiles", 12)),
+            split_pages=bool(args.get("split_pages", False)),
+            max_canvas_px=2048,
+            guides=str(args.get("guides", "")),
+            out=args["out"],
+            media_dir=args.get("media_dir"),
+            extra_effects=args.get("extra_effects") or [],
+            width=int(args.get("width", 0)),
+            height=int(args.get("height", 0)),
+            fast_blur=bool(args.get("fast_blur", False)),
+            no_cache=bool(args.get("no_cache", False)),
+            no_migrate=bool(args.get("no_migrate", False)),
+            cache_dir=args.get("cache_dir"),
+            workers=int(args.get("workers", 0)),
+            json=False,
         )
-        res_out = {"ok": True, "out": args["out"]}
+        cmd_sheet(ns_sh)
+        res_out = getattr(ns_sh, "_sheet_meta", {"ok": True, "out": args["out"]})
         if args.get("return_image"):
             res_out["_mcpImagePath"] = args["out"]
         return res_out

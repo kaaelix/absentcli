@@ -1,7 +1,7 @@
 {
   "name": "absentcli",
-  "version": "0.2.0",
-  "description": "Headless AbsentMotion & Alight Motion XML CLI, 61-tool MCP server, and strict amx batch routing rules.",
+  "version": "0.3.0",
+  "description": "Headless AbsentMotion & Alight Motion XML CLI (63 commands), 63-tool MCP server, anti-slop design auditor, and strict amx batch routing rules.",
   "author": {
     "name": "Kaaelix",
     "url": "https://github.com/kaaelix"

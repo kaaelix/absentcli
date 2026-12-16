@@ -96,3 +96,18 @@ Many AMVs, K-Pop/J-Pop edits, and quote reels use non-Latin scripts. Applying La
    Look at the busiest section of the edit and remove at least one unnecessary layer or shader (an extra glow pass, a decorative micro-label, a redundant shake, or a competing overlay) so the primary focal moment hits harder.
 2. **The Track & Subject Swap Test:**
    Ask plainly: *"If someone muted this song and swapped the subject title for an unrelated topic, would this timeline still look equally interchangeable?"* If the answer is yes, tighten the beat phrasing, source-derived palette, or Signature Motif until the edit belongs unmistakably to this track and subject.
+
+## 9. Sharp AI Vision Protocol (Eliminating AI Visual Blindness)
+
+Vision LLMs go half-blind when fed huge multi-row sheets or 1-FPS `.mp4` streams, or when evaluating renders while biased by their own XML code. Follow four rules on every visual check:
+
+1. **Respect Vision Sharpness Thresholds (`<= 2048px`, `<= 12` tiles/sheet):**
+   - Gemini splits PNGs into crisp `768x768` tiles (`1080p` and `<= 2048px` sheets retain 1:1 detail), Claude downscales past `1568px` (`2576px` on Opus), and GPT/Codex shrinks the short side to `768px` inside `2048px`.
+   - `amx sheet` enforces `--max-tiles 12` inside a `<= 2048px` bounding box (`>= 320..440px` tile width) automatically. Never bypass `--max-tiles 0` on a single sheet for AI vision; use `--split-pages` if you need 24+ frames.
+2. **Defeat 1-FPS `.mp4` Sampling on Fast Cuts:**
+   - Default `.mp4` ingestion samples only **1 frame per second**, missing 150-300ms whip pans, radial blurs, and flickers completely.
+   - Always audit fast transitions with a tight `0.5-0.6s` PNG strip at `18-24 FPS` (`amx sheet --from 2.10 --to 2.65 --fps 20 -o cut_strip.png`), and audit typography/CC crispness with a full-resolution single PNG (`amx still`).
+3. **Always Compare Side-by-Side Against an Anchor (`amx compare`):**
+   - Never judge a revision in isolation. Run `amx compare before.xml after.xml -o diff.png` (or `ref.mp4` vs `scene.xml`) so `BEFORE` and `AFTER` frames sit directly together with per-frame pixel-delta `%` badges.
+4. **Use a Code-Blind Visual Critic Subagent (When Available):**
+   - An agent that just wrote 150 lines of XML suffers confirmation bias and hallucinates intended layout onto flawed pixels. When subagents are available, hand **only** the rendered PNGs (`amx still`, `amx sheet`, `qa_audit.png`) to a fresh read-only subagent with zero access to the XML and ask it to report every visual defect bluntly.

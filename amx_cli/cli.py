@@ -416,78 +416,115 @@ def cmd_still(args: argparse.Namespace) -> int:
 def cmd_sheet(args: argparse.Namespace) -> int:
     bin_path = find_render_bin()
     eff_path = ensure_effects_file()
-    sw, sh, _, _ = read_scene_meta(Path(args.scene))
+    sw, sh, _, sc_total_ms = read_scene_meta(Path(args.scene))
     w = args.width or sw
     h = args.height or sh
-    step_ms = 1000.0 / max(0.5, args.fps)
-    from_ms = args.start * 1000.0
-    to_ms = args.end * 1000.0
+    step_ms = 1000.0 / max(0.5, float(args.fps))
+    from_ms = max(0.0, float(args.start) * 1000.0)
+    end_sec = float(args.end) if getattr(args, "end", None) is not None else min(2.0, sc_total_ms / 1000.0)
+    to_ms = max(from_ms, min(float(sc_total_ms), end_sec * 1000.0))
     use_cache = not getattr(args, "no_cache", False)
     cache_dir = Path(args.cache_dir) if getattr(args, "cache_dir", None) else None
+    max_tiles = int(getattr(args, "max_tiles", 12) if getattr(args, "max_tiles", None) is not None else 12)
+    split_pages = bool(getattr(args, "split_pages", False))
+    max_canvas_px = max(1024, int(getattr(args, "max_canvas_px", 2048) or 2048))
+
+    raw_ts: List[float] = []
+    t_cur = from_ms
+    while t_cur <= to_ms + 0.01:
+        raw_ts.append(round(t_cur, 3))
+        t_cur += step_ms
+    if not raw_ts:
+        raw_ts = [round(from_ms, 3)]
+
+    requested_count = len(raw_ts)
+    capped_from: Optional[int] = None
+    if max_tiles > 0 and requested_count > max_tiles and not split_pages:
+        capped_from = requested_count
+        if max_tiles == 1:
+            ts_all = [raw_ts[0]]
+        else:
+            ts_all = [raw_ts[int(round(i * (requested_count - 1) / (max_tiles - 1)))] for i in range(max_tiles)]
+    else:
+        ts_all = raw_ts
+
     with tempfile.TemporaryDirectory(prefix="amx_sheet_") as td:
         tdir = Path(td)
         scene_use = _prepare_scene_for_render(Path(args.scene), tdir, getattr(args, "no_migrate", False))
-        if use_cache:
-            ts: List[float] = []
-            t = from_ms
-            while t <= to_ms + 0.01:
-                ts.append(round(t, 3))
-                t += step_ms
-            paths, _ = render_frames_cached(
-                bin_path=bin_path,
-                effects_path=eff_path,
-                scene_path=scene_use,
-                timestamps_ms=ts,
-                width=w,
-                height=h,
-                bg_hex="FF000000",
-                fast_blur=bool(args.fast_blur),
-                media_dir=Path(args.media_dir) if args.media_dir else None,
-                extra_effects=[Path(p) for p in (getattr(args, "extra_effects", None) or [])],
-                cache_dir=cache_dir,
-                workers=int(getattr(args, "workers", 0) or 0),
-            )
-            labeled = [(fp, f"{tm / 1000.0:.2f}s") for fp, tm in zip(paths, ts)]
-            if getattr(args, "guides", ""):
-                guided_dir = tdir / "guided"
-                guided_dir.mkdir(exist_ok=True)
-                new_labeled = []
-                for idx_g, (fp, lbl) in enumerate(labeled):
-                    gp = guided_dir / f"g_{idx_g:04d}.png"
-                    apply_guides_to_file(fp, gp, mode=args.guides)
-                    new_labeled.append((gp, lbl))
-                labeled = new_labeled
-            build_contact_sheet(labeled, Path(args.out), cols=args.cols, tile_w=args.tile_width)
-            print(f"Wrote {len(labeled)}-frame contact sheet ({args.fps:g}fps) -> {args.out}")
-            return 0
-        fdir = tdir / "frames"
-        cmd = [
-            str(bin_path),
-            "--mode", "frames",
-            "--effects", str(eff_path),
-            "--scene", str(scene_use),
-            "--from-ms", f"{from_ms:.2f}",
-            "--to-ms", f"{to_ms:.2f}",
-            "--step-ms", f"{step_ms:.3f}",
-            "--out-dir", str(fdir),
-            "--quiet",
-        ]
-        for ex in getattr(args, "extra_effects", None) or []:
-            cmd.extend(["--extra-effects", str(ex)])
-        if args.media_dir:
-            cmd.extend(["--media-dir", str(args.media_dir)])
-        if args.width:
-            cmd.extend(["--width", str(args.width)])
-        if args.height:
-            cmd.extend(["--height", str(args.height)])
-        if args.fast_blur:
-            cmd.append("--fast-blur")
-        subprocess.run(cmd, check=True)
+        paths, _ = render_frames_cached(
+            bin_path=bin_path,
+            effects_path=eff_path,
+            scene_path=scene_use,
+            timestamps_ms=ts_all,
+            width=w,
+            height=h,
+            bg_hex="FF000000",
+            fast_blur=bool(getattr(args, "fast_blur", False)),
+            media_dir=Path(args.media_dir) if getattr(args, "media_dir", None) else None,
+            extra_effects=[Path(p) for p in (getattr(args, "extra_effects", None) or [])],
+            cache_dir=cache_dir if use_cache else (tdir / "nocache_sheet"),
+            workers=int(getattr(args, "workers", 0) or 0),
+        )
+        labeled = [(fp, f"{tm / 1000.0:.2f}s") for fp, tm in zip(paths, ts_all)]
+        if getattr(args, "guides", ""):
+            guided_dir = tdir / "guided"
+            guided_dir.mkdir(exist_ok=True)
+            new_labeled = []
+            for idx_g, (fp, lbl) in enumerate(labeled):
+                gp = guided_dir / f"g_{idx_g:04d}.png"
+                apply_guides_to_file(fp, gp, mode=args.guides)
+                new_labeled.append((gp, lbl))
+            labeled = new_labeled
 
-        frames = sorted(fdir.glob("frame_*.png"))
-        labeled = [(fp, f"{(from_ms + idx * step_ms) / 1000.0:.2f}s") for idx, fp in enumerate(frames)]
-        build_contact_sheet(labeled, Path(args.out), cols=args.cols, tile_w=args.tile_width)
-    print(f"Wrote {len(labeled)}-frame contact sheet ({args.fps:g}fps) -> {args.out}")
+        out_base = Path(args.out)
+        page_size = max_tiles if (split_pages and max_tiles > 0) else len(labeled)
+        chunks = [labeled[i : i + page_size] for i in range(0, len(labeled), max(1, page_size))]
+        pages_meta: List[Dict[str, Any]] = []
+        for p_idx, chunk in enumerate(chunks):
+            p_out = out_base if p_idx == 0 else out_base.with_name(f"{out_base.stem}_p{p_idx + 1:02d}{out_base.suffix}")
+            meta = build_contact_sheet(
+                chunk,
+                p_out,
+                cols=int(getattr(args, "cols", 0) or 0),
+                tile_w=int(getattr(args, "tile_width", 0) or 0),
+                max_canvas_px=max_canvas_px,
+            )
+            pages_meta.append(meta)
+
+    first_m = pages_meta[0]
+    span_s = max(0.001, (ts_all[-1] - ts_all[0]) / 1000.0) if len(ts_all) > 1 else 0.0
+    eff_fps = round((len(ts_all) - 1) / span_s, 2) if span_s > 0 else float(args.fps)
+    rep: Dict[str, Any] = {
+        "ok": True,
+        "out": str(out_base),
+        "pages": [m["out"] for m in pages_meta],
+        "requestedFrames": requested_count,
+        "renderedFrames": len(ts_all),
+        "effectiveFps": eff_fps,
+        "cols": first_m["cols"],
+        "rows": first_m["rows"],
+        "tileSize": [first_m["tileWidth"], first_m["tileHeight"]],
+        "sheetSize": [first_m["sheetWidth"], first_m["sheetHeight"]],
+    }
+    if capped_from is not None:
+        rep["cappedFrom"] = capped_from
+        rep["visionHint"] = (
+            f"Auto-capped {capped_from} requested frames to {len(ts_all)} tiles ({first_m['tileWidth']}x{first_m['tileHeight']}px each inside "
+            f"{first_m['sheetWidth']}x{first_m['sheetHeight']}px) so AI Vision never crushes tile detail. "
+            "To inspect fast transitions at 18-24 FPS, query a 0.5-0.7s cut window (e.g. --from 2.1 --to 2.65 --fps 20) or pass --split-pages."
+        )
+        if not getattr(args, "json", False):
+            print(f"[amx sheet] {rep['visionHint']}", file=sys.stderr)
+    setattr(args, "_sheet_meta", rep)
+    if getattr(args, "json", False):
+        print(json.dumps(rep, indent=2))
+    else:
+        pg_note = f" across {len(pages_meta)} pages" if len(pages_meta) > 1 else ""
+        print(
+            f"Wrote {len(ts_all)}-frame Vision-optimal sheet{pg_note} "
+            f"({first_m['cols']}x{first_m['rows']}, tile={first_m['tileWidth']}x{first_m['tileHeight']}px, "
+            f"sheet={first_m['sheetWidth']}x{first_m['sheetHeight']}px) -> {args.out}"
+        )
     return 0
 
 
@@ -2690,13 +2727,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--guides", choices=["center", "thirds", "tiktok", "reels"], default="", help="Overlay QA Safe-Zone / Rule-of-Thirds / Center guides on preview PNG")
     p.set_defaults(func=cmd_still)
 
-    p = sub.add_parser("sheet", help="Render multi-FPS contact sheet PNG for motion/transition audit")
+    p = sub.add_parser("sheet", help="Render Vision-optimal contact sheet PNG (auto-bounded <=2048px, max 12 sharp tiles/sheet by default)")
     p.add_argument("scene", help="Path to scene .xml")
     p.add_argument("--from", dest="start", type=float, default=0.0, help="Start seconds")
-    p.add_argument("--to", dest="end", type=float, default=3.0, help="End seconds")
-    p.add_argument("--fps", type=float, default=6.0, help="Sample FPS (default: 6)")
-    p.add_argument("--cols", type=int, default=4)
-    p.add_argument("--tile-width", type=int, default=360)
+    p.add_argument("--to", dest="end", type=float, default=2.0, help="End seconds (default 2.0s; use 0.5-0.8s window at --fps 18..24 for fast transitions)")
+    p.add_argument("--fps", type=float, default=6.0, help="Sample FPS (default 6; use 18-24 on short cut windows)")
+    p.add_argument("--cols", type=int, default=0, help="Grid columns (0 = auto aspect-aware Vision-optimal layout)")
+    p.add_argument("--tile-width", type=int, default=0, help="Tile width px (0 = auto maximize within 2048px Vision canvas, enforces readable floor)")
+    p.add_argument("--max-tiles", type=int, default=12, help="Max tiles per sheet so AI Vision never downscales details (default 12; 0 = unlimited)")
+    p.add_argument("--split-pages", action="store_true", help="Split >max-tiles requests across numbered multi-page PNGs instead of subsampling")
+    p.add_argument("--max-canvas-px", type=int, default=2048, help="Max outer sheet dimension in px for Vision encoders (default 2048)")
     p.add_argument("--guides", choices=["center", "thirds", "tiktok", "reels"], default="", help="Overlay QA Safe-Zone / Rule-of-Thirds / Center guides on each tile")
     p.add_argument("-o", "--out", required=True, help="Output sheet PNG path")
     p.add_argument("--media-dir", default=None)
@@ -2708,6 +2748,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-cache", action="store_true", help="Bypass per-frame Smart Render Cache")
     p.add_argument("--cache-dir", default=None, help="Custom render cache directory")
     p.add_argument("--workers", type=int, default=0, help="Parallel render workers (0=auto multi-core)")
+    p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_sheet)
 
     p = sub.add_parser("compare", help="Build top=REF/BEFORE vs bottom=OUT/AFTER PNG sheet or side-by-side MP4 (supports .mp4, .xml, or .amproj reference)")

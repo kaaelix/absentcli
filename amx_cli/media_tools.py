@@ -633,33 +633,133 @@ def convert_font_to_ttf(
     }
 
 
+def compute_vision_sheet_layout(
+    n_frames: int,
+    frame_w: int,
+    frame_h: int,
+    cols: int = 0,
+    tile_w: int = 0,
+    max_canvas_px: int = 2048,
+) -> Dict[str, int]:
+    """Compute Vision-LLM-optimal contact sheet grid (cols, rows, tile_w, tile_h, sheet_w, sheet_h).
+    Keeps total PNG within max_canvas_px (2048px) so Gemini/Claude/GPT vision encoders never crush tiles,
+    while enforcing readable minimum tile widths (>=320px 9:16, >=360px 1:1, >=440px 16:9).
+    """
+    n = max(1, int(n_frames))
+    fw = max(16, int(frame_w))
+    fh = max(16, int(frame_h))
+    aspect = fw / float(fh)
+    min_tw = 320 if aspect <= 0.72 else (360 if aspect < 1.25 else 440)
+    max_tw = min(fw, 720)
+
+    best_cols = max(1, min(n, int(cols))) if cols > 0 else 1
+    best_tw = int(tile_w) if tile_w > 0 else min_tw
+
+    # Auto-solve cols/tile_w when unset (0) OR when requested grid would overflow max_canvas_px or violate min_tw
+    need_solve = (cols <= 0) or (tile_w <= 0)
+    if not need_solve:
+        r_chk = math.ceil(n / best_cols)
+        th_chk = max(64, int(round(best_tw / aspect)))
+        if best_tw < min_tw or (best_cols * best_tw) > int(max_canvas_px * 1.12) or (r_chk * th_chk) > int(max_canvas_px * 1.12):
+            need_solve = True
+
+    pad = 3
+    if need_solve:
+        best_score = -1.0
+        for c_cand in range(1, min(n, 8) + 1):
+            r_cand = math.ceil(n / c_cand)
+            avail_w = max(64, max_canvas_px - (c_cand + 1) * pad)
+            avail_h = max(64, max_canvas_px - (r_cand + 1) * pad)
+            tw_by_w = avail_w // c_cand
+            tw_by_h = int((avail_h // r_cand) * aspect)
+            tw_fit = min(max_tw, tw_by_w, tw_by_h)
+            fill_eff = n / float(c_cand * r_cand)
+            score = tw_fit * (0.88 + 0.12 * fill_eff)
+            if score > best_score:
+                best_score = score
+                best_cols = c_cand
+                best_tw = tw_fit
+        if tile_w > 0:
+            r_cur = math.ceil(n / best_cols)
+            avail_w = max(64, max_canvas_px - (best_cols + 1) * pad)
+            avail_h = max(64, max_canvas_px - (r_cur + 1) * pad)
+            max_fit = min(avail_w // best_cols, int((avail_h // r_cur) * aspect))
+            best_tw = max(min_tw, min(int(tile_w), max(min_tw, max_fit)))
+        else:
+            best_tw = max(min_tw, best_tw)
+
+    rows = math.ceil(n / max(1, best_cols))
+    tile_h = max(64, int(best_tw / aspect))
+    return {
+        "cols": best_cols,
+        "rows": rows,
+        "tileWidth": best_tw,
+        "tileHeight": tile_h,
+        "minReadableTileWidth": min_tw,
+        "sheetWidth": best_cols * best_tw + (best_cols + 1) * pad,
+        "sheetHeight": rows * tile_h + (rows + 1) * pad,
+    }
+
+
 def build_contact_sheet(
     frame_paths: List[Tuple[Path, str]],
     out_path: Path,
-    cols: int = 4,
-    tile_w: int = 360,
-) -> Path:
-    from PIL import Image, ImageDraw
+    cols: int = 0,
+    tile_w: int = 0,
+    max_canvas_px: int = 2048,
+) -> Dict[str, Any]:
+    from PIL import Image, ImageDraw, ImageFont
 
     if not frame_paths:
         raise RuntimeError("No frames provided for contact sheet.")
     first = Image.open(frame_paths[0][0]).convert("RGB")
-    tile_h = max(64, int(round(tile_w * first.height / max(1, first.width))))
-    rows = math.ceil(len(frame_paths) / max(1, cols))
-    sheet = Image.new("RGB", (cols * tile_w, rows * tile_h), (14, 14, 16))
+    layout = compute_vision_sheet_layout(
+        len(frame_paths),
+        first.width,
+        first.height,
+        cols=cols,
+        tile_w=tile_w,
+        max_canvas_px=max_canvas_px,
+    )
+    use_cols = layout["cols"]
+    use_tw = layout["tileWidth"]
+    use_th = layout["tileHeight"]
+    rows = layout["rows"]
+    pad = 3
+    sheet_w = use_cols * use_tw + (use_cols + 1) * pad
+    sheet_h = rows * use_th + (rows + 1) * pad
+    sheet = Image.new("RGB", (sheet_w, sheet_h), (18, 20, 26))
     draw = ImageDraw.Draw(sheet)
+    font_sz = max(13, min(20, use_tw // 24))
+    try:
+        badge_font = ImageFont.load_default(size=font_sz)
+    except TypeError:
+        badge_font = ImageFont.load_default()
 
     for idx, (fp, label) in enumerate(frame_paths):
-        im = Image.open(fp).convert("RGB").resize((tile_w, tile_h), Image.Resampling.LANCZOS)
-        r, c = divmod(idx, cols)
-        x, y = c * tile_w, r * tile_h
+        im = Image.open(fp).convert("RGB").resize((use_tw, use_th), Image.Resampling.LANCZOS)
+        r, c = divmod(idx, use_cols)
+        x = pad + c * (use_tw + pad)
+        y = pad + r * (use_th + pad)
         sheet.paste(im, (x, y))
-        draw.rectangle([x + 4, y + 4, x + 130, y + 26], fill=(0, 0, 0))
-        draw.text((x + 10, y + 8), label, fill=(255, 255, 255))
+        tag_txt = f"#{idx + 1:02d} {label}"
+        try:
+            tb = draw.textbbox((0, 0), tag_txt, font=badge_font)
+            tw_txt, th_txt = tb[2] - tb[0], tb[3] - tb[1]
+        except Exception:
+            tw_txt, th_txt = len(tag_txt) * (font_sz // 2 + 2), font_sz + 2
+        draw.rectangle([x + 6, y + 6, x + 18 + tw_txt, y + 16 + th_txt], fill=(8, 10, 14))
+        draw.text((x + 12, y + 10), tag_txt, fill=(245, 248, 255), font=badge_font)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     sheet.save(out_path)
-    return out_path
+    return {
+        **layout,
+        "sheetWidth": sheet_w,
+        "sheetHeight": sheet_h,
+        "tileCount": len(frame_paths),
+        "out": str(out_path),
+    }
 
 
 def build_compare_sheet(

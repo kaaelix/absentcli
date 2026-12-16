@@ -40,7 +40,7 @@ Start the stdio MCP server with `amx mcp`.
 | :--- | :--- | :--- |
 | `amx render <scene.xml> -o <out>` | `amx_render_video` | Full headless Skia render + FFmpeg encode + automatic XML `<audio>` mixing. |
 | `amx still <scene.xml> --time <s> -o <out.png>` | `amx_render_still` | Render one PNG frame at timestamp `s` (optional `--guides center\|thirds\|tiktok\|reels`). MCP supports `return_image: true` for inline base64 vision inspection. |
-| `amx sheet <scene.xml> -o <out.png>` | `amx_render_sheet` | Render a timestamped contact sheet (`--from`, `--to`, `--fps`, `--cols`, `--tile-width`, `--guides`, `--workers`). MCP supports `return_image: true`. |
+| `amx sheet <scene.xml> -o <out.png>` | `amx_render_sheet` | Render a Vision-optimal timestamped contact sheet (auto-bounded `<= 2048px` outer dimension, `--max-tiles 12` default with readable tile floor `>= 320..440px` so LLM Vision never crushes detail; `--split-pages` for multi-page sheets; query `0.5-0.6s` windows at `--fps 18..24` to inspect fast transitions missed by 1-FPS `.mp4` samplers). MCP supports `return_image: true`. |
 | `amx compare <ref_or_before> <scene.xml> -o <out>` | `amx_compare_ref` | Compare either a reference `.mp4` (`REF` vs `OUT`) or a previous `.xml`/`.amproj` revision (`BEFORE` vs `AFTER`). Outputs a PNG sheet with per-frame pixel delta `%` (optional `--times`, auto-samples 5 timestamps when omitted) or a side-by-side `.mp4` motion preview (`-o diff.mp4 --from 0 --to 4`). MCP supports `return_image: true`. |
 | `amx cache <status\|clear>` | `amx_cache` | Inspect cache hits/disk usage or wipe cached frames (`--cache-dir`). |
 

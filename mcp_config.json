@@ -12,6 +12,9 @@
         "amx_audit_scene": { "eager": true },
         "amx_render_still": { "eager": true },
         "amx_render_sheet": { "eager": true },
+        "amx_compare_ref": { "eager": true },
+        "amx_detect_beats": { "eager": true },
+        "amx_palette": { "eager": true },
         "amx_render_video": { "eager": true },
         "amx_pack_amproj": { "eager": true },
         "amx_export_am": { "eager": true }

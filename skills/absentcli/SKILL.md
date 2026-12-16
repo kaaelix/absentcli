@@ -59,15 +59,17 @@ Follow this human-in-the-loop workflow on every new edit or redesign unless the 
 
 5. **One-by-One Review and Fast 3-5s Low-Res Draft Audits:**
    Never build an entire 20-30s timeline in the dark and hand over a single final MP4. Present outputs one milestone at a time so the user can audit and steer each part:
-   - **Stage A (Styleframe / Lookdev):** Render 1-2 key frames (`amx still` with `--guides`) to review typography, composition, palette, and CC before animating the full timeline.
-   - **Stage B (Fast 3-5s Low-Res Motion & Transition Drafts):** Static contact sheets (`amx sheet`) check layout, but cannot convey Keyflow curve snap, overshoot, transition feel, or beat/SFX sync. For each key transition or 3-5 second segment, render a fast low-resolution proxy MP4 (`480p`/`540p`, `24-30fps`, `--fast-blur`, `--crf 28`, `--preset ultrafast`, keeping audio enabled) so the user can judge the motion and effects within seconds:
+   - **Stage A (Styleframe / Lookdev at Native Sharpness):** Render 1-2 full-resolution key frames (`amx still` at `1080p` or `720p` with `--guides`) to inspect typography, borders, composition, palette, and CC at 1:1 Vision tiling resolution before animating the full timeline.
+   - **Stage B (Tight 20-FPS Vision Contact Strips + Fast 3-5s Audio Proxy Drafts):**
+     - **For your own AI Vision eyes:** LLM `.mp4` readers sample at **1 FPS** by default and miss 150-300ms transitions! Always inspect each key transition using a tight `0.5-0.6s` PNG strip at `18-24 FPS` (`amx sheet --from 2.0 --to 2.55 --fps 20 -o cut1_strip.png`), which renders `<= 12` crisp tiles inside a `<= 2048px` Vision-optimal PNG with zero downscale blur. When subagents are available, pass the rendered PNGs (without the XML) to a **code-blind visual critic subagent** so it judges real pixels without code confirmation bias.
+     - **For the human user's review:** Also render a fast low-resolution proxy MP4 (`480p`/`540p`, `24-30fps`, `--fast-blur`, `--crf 28`, `--preset ultrafast`, keeping audio enabled) so the user can hear beat/SFX sync and feel motion in real time:
      ```bash
      # Fast 3-5s proxy draft with audio (match aspect: 540x540 1:1, 480x854 9:16, 854x480 16:9, 640x480 4:3)
      amx render scene.xml --from 0 --to 4.5 --width 540 --height 540 --fps 24 \
        --fast-blur --crf 28 --preset ultrafast --workers 2 --media-dir ./assets -o draft_cut1.mp4
      ```
      Because the Smart Render Cache hashes resolution and `--fast-blur`, low-res drafts never pollute final 1080p cache entries. Ask the user directly whether the transition effect, speed, and feel work before moving to the next segment.
-   - **Stage C (Subtraction Pass, Swap Test & Full-Timeline Audit):** Run the **Subtraction Pass** (remove at least 1 excess glow, HUD label, or redundant shake diluting the focal moment) and the **Track & Subject Swap Test** (*"If the song and subject were swapped, would this edit still feel interchangeable?"*). Run `amx audit scene.xml --media-dir ./assets --visual -o qa_audit.png`, show findings and fixes, and confirm everything is clean.
+   - **Stage C (Subtraction Pass, Swap Test, Revision Diff & Full-Timeline Audit):** Run the **Subtraction Pass** (remove at least 1 excess glow, HUD label, or redundant shake diluting the focal moment) and the **Track & Subject Swap Test** (*"If the song and subject were swapped, would this edit still feel interchangeable?"*). Compare revisions side-by-side (`amx compare v1.xml v2.xml -o diff.png`) and run `amx audit scene.xml --media-dir ./assets --visual -o qa_audit.png` until zero errors remain.
    - **Stage D (Final Full-Quality Render & Packaging):** Render at full target resolution and FPS (without `--fast-blur`) and package `.amproj` only after the user approves the reviewed drafts.
 
 ## 2. Hard Effect Allowlist Rule (Mandatory)
@@ -168,8 +170,9 @@ amx audit scene.xml --media-dir ./assets --audio track.wav --json
 # Single frame check with optional guides (MCP: amx_render_still with return_image=true)
 amx still scene.xml --time 4.80 -o check.png --guides thirds --media-dir ./assets
 
-# 6 FPS transition strip (MCP: amx_render_sheet with return_image=true)
-amx sheet scene.xml --from 4.5 --to 5.5 --fps 6 --cols 6 --guides thirds -o strip.png --media-dir ./assets --workers 2
+# High-FPS Vision-optimal transition strip (<=12 crisp tiles inside <=2048px PNG so AI Vision never downscales detail;
+# note that LLM .mp4 readers sample at 1 FPS by default and miss sub-second cuts, so audit fast cuts on a 0.55s window @ 20 FPS!)
+amx sheet scene.xml --from 4.50 --to 5.05 --fps 20 --guides thirds -o cut_strip.png --media-dir ./assets --workers 2
 
 # Side-by-side REF vs OUT or BEFORE (v1.xml) vs AFTER (v2.xml) PNG sheet or MP4 preview
 amx compare ref.mp4 scene.xml --times "0.2,4.8,10.0,15.5" -o compare.png --media-dir ./assets --workers 2
