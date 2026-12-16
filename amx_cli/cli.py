@@ -49,6 +49,7 @@ from .android_tools import (
 )
 from .audio_mixer import extract_xml_audio_tracks, mix_xml_audio
 from .auditor import apply_guides_to_file, audit_scene
+from .creative_tools import SFX_STYLES, VECTOR_GEN_KINDS, generate_vector_svg, sync_scene_sfx
 from .decompiler import decompile_xml, resolve_xml_sources, validate_xml
 from .deps import AI_PROFILES, check_environment, run_setup
 from .editing_tools import (
@@ -72,9 +73,11 @@ from .effects_db import (
 )
 from .migrate import export_to_alight_motion, migrate_xml_file, needs_migration
 from .motion_gen import (
+    CAMERA_CHOREOGRAPHIES,
     CAMERA_MOVE_PRESETS,
     MORPH_SHAPES,
     build_camera3d_rig,
+    build_camera_choreography_waypoints,
     build_camera_sequence_waypoints,
     build_dual_phase_xml,
     build_path_follow_xml,
@@ -492,66 +495,231 @@ def cmd_compare(args: argparse.Namespace) -> int:
     bin_path = find_render_bin()
     eff_path = ensure_effects_file()
     ffmpeg = require_tool("ffmpeg")
-    times = [float(x.strip()) for x in args.times.split(",") if x.strip()]
-    if not times:
-        raise ValueError("Provide at least one timestamp in --times, e.g. --times 1,4,8,11,15,18")
 
-    sw, sh, _, _ = read_scene_meta(Path(args.scene))
+    ref_in = Path(args.reference)
+    sc_in = Path(args.scene)
+    out_dst = Path(args.out)
+    sw, sh, sc_fps, sc_total_ms = read_scene_meta(sc_in)
+    dur_sec = max(0.5, sc_total_ms / 1000.0)
+
+    raw_times = (getattr(args, "times", None) or "").strip()
+    if raw_times:
+        times = [float(x.strip()) for x in raw_times.split(",") if x.strip()]
+    else:
+        times = [round(dur_sec * f, 2) for f in (0.08, 0.28, 0.50, 0.72, 0.90)]
+    if not times:
+        raise ValueError("Provide at least one timestamp in --times, e.g. --times 1,4,8")
+
+    is_scene_ref = ref_in.suffix.lower() in (".xml", ".amproj", ".absproj")
+    top_lbl = "BEFORE" if is_scene_ref else "REF"
+    bot_lbl = "AFTER" if is_scene_ref else "OUT"
+
     use_cache = not getattr(args, "no_cache", False)
     cache_dir = Path(args.cache_dir) if getattr(args, "cache_dir", None) else None
     workers = int(getattr(args, "workers", 0) or 0)
+    extra_fx = [Path(p) for p in (getattr(args, "extra_effects", None) or [])]
+    sc_mdir = Path(args.media_dir) if getattr(args, "media_dir", None) else (sc_in.parent / "assets" if (sc_in.parent / "assets").is_dir() else None)
 
     with tempfile.TemporaryDirectory(prefix="amx_cmp_") as td:
         tdir = Path(td)
-        scene_use = _prepare_scene_for_render(Path(args.scene), tdir, getattr(args, "no_migrate", False))
-        extra_fx = [Path(p) for p in (getattr(args, "extra_effects", None) or [])]
-        out_pngs: List[Path] = []
-        if use_cache:
-            out_pngs, _ = render_frames_cached(
-                bin_path=bin_path,
-                effects_path=eff_path,
-                scene_path=scene_use,
-                timestamps_ms=[round(t * 1000.0, 2) for t in times],
-                width=sw,
-                height=sh,
-                bg_hex="FF000000",
-                fast_blur=False,
-                media_dir=Path(args.media_dir) if args.media_dir else None,
-                extra_effects=extra_fx,
-                cache_dir=cache_dir,
-                workers=workers,
-            )
-        pairs: List[Tuple[Path, Path, str]] = []
-        for idx, t in enumerate(times):
-            ref_png = tdir / f"ref_{idx:02d}.png"
+        ref_scene_xml: Optional[Path] = None
+        ref_mdir: Optional[Path] = Path(args.ref_media_dir) if getattr(args, "ref_media_dir", None) else None
+        if is_scene_ref:
+            if ref_in.suffix.lower() in (".amproj", ".absproj"):
+                from .advanced_tools import unpack_amproj
+
+                unp = tdir / "ref_unpacked"
+                unpack_amproj(ref_in, unp)
+                ref_scene_xml = unp / "scene.xml"
+                if ref_mdir is None and (unp / "assets").is_dir():
+                    ref_mdir = unp / "assets"
+            else:
+                ref_scene_xml = ref_in
+                if ref_mdir is None:
+                    ref_mdir = sc_mdir if (sc_mdir and not (ref_in.parent / "assets").is_dir()) else (ref_in.parent / "assets" if (ref_in.parent / "assets").is_dir() else sc_mdir)
+
+        # Side-by-side MP4 preview mode when -o ends with .mp4
+        if out_dst.suffix.lower() == ".mp4":
+            import contextlib
+
+            start_s = float(getattr(args, "start", None) or 0.0)
+            end_s = float(getattr(args, "end", None) or min(dur_sec, start_s + 4.0))
+            prev_h = 540
+            prev_w = max(128, int(round(prev_h * sw / max(1, sh)) // 2 * 2))
+            right_mp4 = tdir / "after.mp4"
+            redir_out = sys.stderr if getattr(args, "json", False) else sys.stdout
+            with contextlib.redirect_stdout(redir_out):
+                cmd_render(
+                    argparse.Namespace(
+                        scene=str(sc_in),
+                        out=str(right_mp4),
+                        format="mp4",
+                        profile=None,
+                        res=None,
+                        width=prev_w,
+                        height=prev_h,
+                        fps=24.0,
+                        bitrate=None,
+                        maxrate=None,
+                        bufsize=None,
+                        crf=24,
+                        preset="ultrafast",
+                        alpha=False,
+                        start=start_s,
+                        end=end_s,
+                        fast_blur=True,
+                        shutter_samples=1,
+                        audio=None,
+                        no_xml_audio=False,
+                        loudnorm=False,
+                        audio_bitrate="128k",
+                        audio_rate=48000,
+                        audio_channels=2,
+                        media_dir=str(sc_mdir) if sc_mdir else None,
+                        extra_effects=[str(p) for p in extra_fx],
+                        no_migrate=getattr(args, "no_migrate", False),
+                        no_cache=not use_cache,
+                        cache_dir=str(cache_dir) if cache_dir else None,
+                        workers=workers,
+                    )
+                )
+            left_mp4 = tdir / "before.mp4"
+            if is_scene_ref and ref_scene_xml is not None:
+                with contextlib.redirect_stdout(redir_out):
+                    cmd_render(
+                        argparse.Namespace(
+                            scene=str(ref_scene_xml),
+                            out=str(left_mp4),
+                            format="mp4",
+                            profile=None,
+                            res=None,
+                            width=prev_w,
+                            height=prev_h,
+                            fps=24.0,
+                            bitrate=None,
+                            maxrate=None,
+                            bufsize=None,
+                            crf=24,
+                            preset="ultrafast",
+                            alpha=False,
+                            start=start_s,
+                            end=end_s,
+                            fast_blur=True,
+                            shutter_samples=1,
+                            audio=None,
+                            no_xml_audio=True,
+                            loudnorm=False,
+                            audio_bitrate="128k",
+                            audio_rate=48000,
+                            audio_channels=2,
+                            media_dir=str(ref_mdir) if ref_mdir else None,
+                            extra_effects=[str(p) for p in extra_fx],
+                            no_migrate=getattr(args, "no_migrate", False),
+                            no_cache=not use_cache,
+                            cache_dir=str(cache_dir) if cache_dir else None,
+                            workers=workers,
+                        )
+                    )
+            else:
+                subprocess.run(
+                    [
+                        ffmpeg, "-y", "-ss", f"{start_s:.3f}", "-to", f"{end_s:.3f}", "-i", str(ref_in),
+                        "-vf", f"scale={prev_w}:{prev_h}:force_original_aspect_ratio=decrease,pad={prev_w}:{prev_h}:(ow-iw)/2:(oh-ih)/2",
+                        "-r", "24", "-an", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "24", str(left_mp4),
+                    ],
+                    check=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            out_dst.parent.mkdir(parents=True, exist_ok=True)
             subprocess.run(
-                [ffmpeg, "-y", "-ss", f"{t:.3f}", "-i", str(args.reference), "-frames:v", "1", str(ref_png)],
+                [
+                    ffmpeg, "-y", "-i", str(left_mp4), "-i", str(right_mp4),
+                    "-filter_complex", "[0:v][1:v]hstack=inputs=2[v]",
+                    "-map", "[v]", "-map", "1:a?", "-c:v", "libx264", "-preset", "fast", "-crf", "22",
+                    "-pix_fmt", "yuv420p", "-shortest", str(out_dst),
+                ],
                 check=True,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
-            if use_cache:
-                out_png = out_pngs[idx]
+            rep_mp4 = {"ok": True, "mode": "side_by_side_mp4", "topLabel": top_lbl, "bottomLabel": bot_lbl, "startSec": start_s, "endSec": end_s, "out": str(out_dst)}
+            if getattr(args, "json", False):
+                print(json.dumps(rep_mp4, indent=2))
             else:
-                out_png = tdir / f"out_{idx:02d}.png"
-                cmd = [
-                    str(bin_path),
-                    "--mode", "still",
-                    "--effects", str(eff_path),
-                    "--scene", str(scene_use),
-                    "--time-ms", f"{t * 1000.0:.2f}",
-                    "--out", str(out_png),
-                    "--quiet",
-                ]
-                for ex in extra_fx:
-                    cmd.extend(["--extra-effects", str(ex)])
-                if args.media_dir:
-                    cmd.extend(["--media-dir", str(args.media_dir)])
-                subprocess.run(cmd, check=True)
-            pairs.append((ref_png, out_png, f"{t:.2f}s"))
+                print(f"Wrote {top_lbl} | {bot_lbl} side-by-side MP4 ({start_s:.2f}s..{end_s:.2f}s) -> {out_dst}")
+            return 0
 
-        build_compare_sheet(pairs, Path(args.out), tile_w=args.tile_width)
-    print(f"Wrote REF vs OUT compare sheet ({len(pairs)} timestamps) -> {args.out}")
+        scene_use = _prepare_scene_for_render(sc_in, tdir / "out_prep", getattr(args, "no_migrate", False))
+        ts_ms = [round(t * 1000.0, 2) for t in times]
+        out_pngs, _ = render_frames_cached(
+            bin_path=bin_path,
+            effects_path=eff_path,
+            scene_path=scene_use,
+            timestamps_ms=ts_ms,
+            width=sw,
+            height=sh,
+            bg_hex="FF000000",
+            fast_blur=False,
+            media_dir=sc_mdir,
+            extra_effects=extra_fx,
+            cache_dir=cache_dir if use_cache else (tdir / "nocache_out"),
+            workers=workers,
+        )
+
+        if is_scene_ref and ref_scene_xml is not None:
+            ref_use = _prepare_scene_for_render(ref_scene_xml, tdir / "ref_prep", getattr(args, "no_migrate", False))
+            rw, rh, _, _ = read_scene_meta(ref_use)
+            ref_pngs, _ = render_frames_cached(
+                bin_path=bin_path,
+                effects_path=eff_path,
+                scene_path=ref_use,
+                timestamps_ms=ts_ms,
+                width=rw,
+                height=rh,
+                bg_hex="FF000000",
+                fast_blur=False,
+                media_dir=ref_mdir,
+                extra_effects=extra_fx,
+                cache_dir=cache_dir if use_cache else (tdir / "nocache_ref"),
+                workers=workers,
+            )
+        else:
+            ref_pngs = []
+            for idx, t in enumerate(times):
+                rp = tdir / f"ref_{idx:02d}.png"
+                subprocess.run(
+                    [ffmpeg, "-y", "-ss", f"{t:.3f}", "-i", str(ref_in), "-frames:v", "1", str(rp)],
+                    check=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                ref_pngs.append(rp)
+
+        pairs = [(ref_pngs[i], out_pngs[i], f"{times[i]:.2f}s") for i in range(len(times))]
+        metrics: List[Dict[str, Any]] = []
+        build_compare_sheet(
+            pairs,
+            out_dst,
+            tile_w=args.tile_width,
+            top_label=top_lbl,
+            bottom_label=bot_lbl,
+            metrics_out=metrics,
+        )
+    avg_d = round(sum(m["meanPixelDeltaPct"] for m in metrics) / max(1, len(metrics)), 2)
+    rep = {
+        "ok": True,
+        "mode": "scene_vs_scene_sheet" if is_scene_ref else "ref_vs_scene_sheet",
+        "topLabel": top_lbl,
+        "bottomLabel": bot_lbl,
+        "avgPixelDeltaPct": avg_d,
+        "frames": metrics,
+        "out": str(out_dst),
+    }
+    if getattr(args, "json", False):
+        print(json.dumps(rep, indent=2))
+    else:
+        print(f"Wrote {top_lbl} vs {bot_lbl} compare sheet ({len(pairs)} timestamps, avg delta {avg_d:.2f}%) -> {out_dst}")
     return 0
 
 
@@ -2126,7 +2294,17 @@ def cmd_rig(args: argparse.Namespace) -> int:
         rack_vals: Optional[List[float]] = None
         if getattr(args, "rack_focus", None):
             rack_vals = [float(x.strip()) for x in args.rack_focus.split(",") if x.strip()]
-        if getattr(args, "sequence", None):
+        if getattr(args, "choreography", None):
+            ch_beats: Optional[List[float]] = None
+            if getattr(args, "beats_json", None):
+                bd = json.loads(Path(args.beats_json).read_text(encoding="utf-8"))
+                ch_beats = [float(x) for x in bd.get("beatsMs", bd if isinstance(bd, list) else [])]
+            elif getattr(args, "beats_ms", None):
+                ch_beats = [float(x.strip()) for x in args.beats_ms.split(",") if x.strip()]
+            wps = build_camera_choreography_waypoints(args.choreography, beats_ms=ch_beats, dur_sec=args.dur)
+            if args.choreography.strip().lower().replace("-", "_") == "editorial_drift" and not rack_vals:
+                rack_vals = [abs(args.camera_z) - 260.0, abs(args.camera_z), abs(args.camera_z) + 280.0]
+        elif getattr(args, "sequence", None):
             seq_moves = [m.strip() for m in args.sequence.split(",") if m.strip()]
             wps = build_camera_sequence_waypoints(seq_moves)
             if "rack-focus" in [m.lower() for m in seq_moves] and not rack_vals:
@@ -2444,6 +2622,49 @@ def cmd_install_plugin(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_sfx_sync(args: argparse.Namespace) -> int:
+    ts_list = [int(x.strip()) for x in (args.times_ms or "").split(",") if x.strip()] if getattr(args, "times_ms", "") else None
+    res = sync_scene_sfx(
+        Path(args.scene),
+        out_path=Path(args.out) if args.out else None,
+        media_dir=Path(args.media_dir) if args.media_dir else None,
+        sfx_file=Path(args.sfx_file) if args.sfx_file else None,
+        audio_path=Path(args.audio) if args.audio else None,
+        style=args.style,
+        gain=float(args.gain),
+        max_hits=int(args.max_hits),
+        min_gap_ms=int(args.min_gap_ms),
+        timestamps_ms=ts_list,
+    )
+    if args.json:
+        print(json.dumps(res, indent=2))
+    else:
+        print(f"Synced {res['addedCount']} transition SFX layer(s) (gain={res['gain']}) -> {res['output']}")
+        for h in res["hits"]:
+            print(f"  - #{h['layerId']} @{h['hitMs']}ms [{h['style']}] ({h['reason']}) -> {h['src']}")
+    return 0
+
+
+def cmd_vector_gen(args: argparse.Namespace) -> int:
+    res = generate_vector_svg(
+        kind=args.kind,
+        out_svg=Path(args.out),
+        width=int(args.width),
+        height=int(args.height),
+        color=str(args.color),
+        stroke_width=float(args.stroke_width),
+        audio_path=Path(args.audio) if args.audio else None,
+        bars=int(args.bars),
+        waveform_style=str(args.waveform_style),
+        margin_pct=float(args.margin_pct),
+    )
+    if args.json:
+        print(json.dumps({k: v for k, v in res.items() if k != "svg"}, indent=2))
+    else:
+        print(f"Generated {res['kind']} SVG ({res['width']}x{res['height']}, {res['elementCount']} element(s)) -> {res['svgPath']}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="amx", description="Headless CLI and MCP Server for AbsentMotion XML Rendering.")
     ap.add_argument("--version", action="version", version=f"amx {__version__}")
@@ -2489,18 +2710,22 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--workers", type=int, default=0, help="Parallel render workers (0=auto multi-core)")
     p.set_defaults(func=cmd_sheet)
 
-    p = sub.add_parser("compare", help="Build top=REF vs bottom=OUT visual comparison sheet")
-    p.add_argument("reference", help="Reference video .mp4")
-    p.add_argument("scene", help="Rendered scene .xml")
-    p.add_argument("--times", required=True, help="Comma-separated seconds, e.g. 1,4,8,11,15,18")
+    p = sub.add_parser("compare", help="Build top=REF/BEFORE vs bottom=OUT/AFTER PNG sheet or side-by-side MP4 (supports .mp4, .xml, or .amproj reference)")
+    p.add_argument("reference", help="Reference video (.mp4) OR previous revision scene (.xml / .amproj)")
+    p.add_argument("scene", help="Target rendered scene .xml")
+    p.add_argument("--times", default="", help="Comma-separated seconds (optional; auto-samples 5 timestamps when omitted)")
+    p.add_argument("--from", dest="start", type=float, default=None, help="Start time (seconds) when -o ends with .mp4")
+    p.add_argument("--to", dest="end", type=float, default=None, help="End time (seconds) when -o ends with .mp4")
     p.add_argument("--tile-width", type=int, default=320)
-    p.add_argument("-o", "--out", required=True, help="Output compare PNG path")
+    p.add_argument("-o", "--out", required=True, help="Output compare .png sheet or side-by-side .mp4 path")
     p.add_argument("--media-dir", default=None)
+    p.add_argument("--ref-media-dir", default=None, help="Optional separate media directory for reference .xml")
     p.add_argument("--extra-effects", action="append", default=[])
     p.add_argument("--no-migrate", action="store_true")
     p.add_argument("--no-cache", action="store_true", help="Bypass per-frame Smart Render Cache")
     p.add_argument("--cache-dir", default=None, help="Custom render cache directory")
     p.add_argument("--workers", type=int, default=0, help="Parallel render workers (0=auto)")
+    p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_compare)
 
     p = sub.add_parser("render", help="Render video/audio/sequence (mp4/h264, hevc/h265, av1, mkv, webm/vp9, prores 422/4444 alpha, gif, png-seq, wav16/wav24/flac/mp3/m4a/ogg)")
@@ -3039,7 +3264,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--width", type=int, default=1080)
     p.add_argument("--height", type=int, default=1080)
     p.add_argument("--preset", default="smooth", help="Keyflow preset name")
-    p.add_argument("--move", choices=sorted(CAMERA_MOVE_PRESETS.keys()), default=None, help="Single 3D camera move preset (14 built-in: dolly-in/out, crash-zoom, vertigo, orbit, whip-left/right, crane-up, dutch-push, rack-focus, swoop, pan-left/right, handheld)")
+    p.add_argument("--choreography", choices=list(CAMERA_CHOREOGRAPHIES), default=None, help="Multi-shot 3D camera choreography archetype (orbit_thirds, whip_relay, editorial_drift, dutch_pendulum)")
+    p.add_argument("--move", choices=sorted(CAMERA_MOVE_PRESETS.keys()), default=None, help="Single 3D camera move preset")
     p.add_argument("--sequence", default=None, help="Comma-separated multi-shot camera sequence across the timeline (e.g. 'crane-up,whip-right,vertigo,orbit')")
     p.add_argument("--waypoints", default=None, help="For camera3d: 't:x,y,z,rot[,pitch,yaw,fov];...'")
     p.add_argument("--fov", type=float, default=45.0)
@@ -3207,6 +3433,34 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--uninstall", action="store_true", help="Remove absentcli plugin/rules/MCP blocks cleanly")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_install_plugin)
+
+    p = sub.add_parser("sfx-sync", help="Auto-place restrained studio transition <audio> SFX (whoosh, sub_hit, shutter_tick, or custom WAV) onto top focal cuts/drops")
+    p.add_argument("scene", help="Input scene .xml")
+    p.add_argument("-o", "--out", default=None, help="Output scene .xml (defaults to in-place update)")
+    p.add_argument("--media-dir", default=None, help="Assets directory where synthesized/copied SFX WAVs live")
+    p.add_argument("--style", choices=list(SFX_STYLES), default="auto", help="SFX style: auto, whoosh, sub_hit, or shutter_tick")
+    p.add_argument("--sfx-file", default=None, help="Optional custom .wav/.mp3 SFX file instead of studio procedural synth")
+    p.add_argument("--audio", default=None, help="Optional primary audio track for drop detection")
+    p.add_argument("--gain", type=float, default=0.22, help="Mixed linear gain for SFX layers (default 0.22 ~ -13dB)")
+    p.add_argument("--max-hits", type=int, default=4, help="Maximum focal cuts/drops to accent (default 4)")
+    p.add_argument("--min-gap-ms", type=int, default=1200, help="Minimum spacing between SFX hits in ms (default 1200)")
+    p.add_argument("--times-ms", default="", help="Optional explicit comma-separated hit timestamps in ms")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_sfx_sync)
+
+    p = sub.add_parser("vector-gen", help="Generate audio-driven waveform SVGs or precision editorial vector frames (editorial_grid, film_frame, crop_marks)")
+    p.add_argument("-o", "--out", required=True, help="Output .svg file path")
+    p.add_argument("--kind", choices=list(VECTOR_GEN_KINDS), default="waveform", help="Vector kind: waveform, editorial_grid, film_frame, or crop_marks")
+    p.add_argument("--audio", default=None, help="Audio/video file to extract real RMS waveform bars from")
+    p.add_argument("--width", type=int, default=1080)
+    p.add_argument("--height", type=int, default=240)
+    p.add_argument("--color", default="#ffffffff", help="Hex color (#RRGGBB or #AARRGGBB)")
+    p.add_argument("--stroke-width", type=float, default=2.0)
+    p.add_argument("--bars", type=int, default=48, help="Number of bars for waveform SVG (8..240)")
+    p.add_argument("--waveform-style", choices=["mirror", "bars", "line"], default="mirror")
+    p.add_argument("--margin-pct", type=float, default=0.07)
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_vector_gen)
 
     return ap
 

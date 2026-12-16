@@ -64,7 +64,7 @@ Pro Alight Motion CC setups separate sharpness/tone, highlight bloom, and optica
 
 ## 3. Creative Autonomy and Original Direction
 
-When the user asks for an original edit (providing music, photos, clips, or a mood rather than a frame-by-frame reference), design the piece from editorial intent instead of reusing one rigid template.
+When the user asks for an original edit (providing music, photos, clips, or a mood rather than a frame-by-frame reference), design the piece from editorial intent instead of reusing one rigid template. Pair the CC rules below with the **5-Line Motion Direction Brief**, **Ordered 7-Pass Pipeline**, and **Second-Gen AI Motion Tells** in [creative-direction-and-anti-slop.md](./creative-direction-and-anti-slop.md).
 
 ### Audio Structure, Drops, and Source-Matched Color Palettes First
 1. Run `amx probe`, `amx beats` (which automatically outputs `dropsMs` and `sections` labeled `intro`, `build`, `drop`, `calm`, `outro` with RMS energy levels), and `amx lyrics` or `amx transcribe` before placing a single cut.

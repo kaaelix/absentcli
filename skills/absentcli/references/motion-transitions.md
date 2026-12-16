@@ -2,7 +2,7 @@
 
 Motion transitions in AbsentMotion combine mirrored Keyflow curves ([keyflow-and-motion.md](./keyflow-and-motion.md)), edge-safe tiling (`absent.tile`), velocity blurs, 3D transforms, and masking. Every effect ID below is verified in [effects-catalog.md](./effects-catalog.md).
 
-## Critical Edge Rule: Seamless Mirror Edges (`absent.tiles` vs `absent.tile`)
+## Critical Edge Rule: Gap-Free Mirror Edges (`absent.tiles` vs `absent.tile`)
 
 When sliding, zooming out, rotating, or shaking a clip, black gaps appear at canvas edges unless you attach edge mirroring. Preferred standard for Alight Motion style velocity cuts is **`absent.tiles`** (`zoom="1.0"`, `mirror="true"`):
 
@@ -87,5 +87,5 @@ Keep impact hits short (**3 to 6 frames**):
 
 To eliminate dead pauses between consecutive cuts:
 1. Parent Clip A to `Null A` and Clip B to `Null B`, and parent both Nulls to a `Master Sway Null` (generated via `amx rig --type velocity`).
-2. Put a dual-phase curve (`amx keyflow silk --dual-phase`) on each clip Null so the arrival settle flows seamlessly into the next departure acceleration without sitting static for 15 frames.
+2. Put a dual-phase curve (`amx keyflow silk --dual-phase`) on each clip Null so the arrival settle flows directly into the next departure acceleration without sitting static for 15 frames.
 3. Add `absent.motionblur` (`tune=1.0`, `position=true`, `scale=true`, `rotation=true`) to layers driven by fast transforms, or `absent.shutterblur` (`shutter=180`, `samples=8`) / render-time `--shutter-samples 4` for true temporal motion blur.

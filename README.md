@@ -57,7 +57,7 @@ cd absentcli
 
 ## Usage
 
-Run `amx --help` for all 61 commands, or `amx <command> --help` for flags.
+Run `amx --help` for all 63 commands, or `amx <command> --help` for flags.
 
 ```bash
 amx create ./proj --res tiktok --fps 60 --dur 12 --media-dir ./clips --audio track.wav
@@ -78,7 +78,7 @@ Render cache is stored in `~/.cache/amx/render_cache/` (`amx cache status | clea
 
 ## MCP Server
 
-`amx mcp` exposes 61 tools over stdio:
+`amx mcp` exposes 63 tools over stdio:
 
 ```json
 {

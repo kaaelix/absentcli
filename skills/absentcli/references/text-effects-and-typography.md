@@ -106,3 +106,8 @@ Combine `<text>` freely with any verified effect from [effects-catalog.md](./eff
 | Dissolve / dust / wipe | `absent.wipe` (keyframe `end` `0 -> 1` with `feather=0.15`), `absent.vaporize` (keyframe `progress` `0 -> 1`), or `absent.blockdissolve`. |
 | Liquid / glitch / kinetic blur | `absent.wavewarp` or `absent.turbulentdisplace`, `absent.rgbsplit` + `absent.glitch`, or `absent.directionalblur` / `absent.motionblur` during fast slides. |
 | Masked text reveal | Place `<text>` and a rectangle `<shape>` mask inside an `<embedScene>` (`amx group --mask`) and animate the text sliding into the visible box. |
+
+## 6. Typography Restraint and Non-Latin Scripts (CJK, Arabic, Hebrew)
+
+- Cap any project at **2 font families** and **3 clear size/weight roles**; avoid coloring one random word per line or stacking tracked ALL-CAPS eyebrow labels above every lyric card.
+- For Japanese, Korean, Chinese, Arabic, Persian, or Hebrew lyrics/quotes, follow Section 7 of [creative-direction-and-anti-slop.md](./creative-direction-and-anti-slop.md): bundle a script-native `.ttf` (`amx fonts --fetch`), keep `font_italic=false`, keep `letter_spacing=0` on Arabic so cursive joins never split, and increase `line_spacing` (`1.25..1.7`) so diacritics, descenders, and full-em CJK glyphs never clip.

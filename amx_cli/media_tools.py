@@ -666,9 +666,12 @@ def build_compare_sheet(
     pairs: List[Tuple[Path, Path, str]],
     out_path: Path,
     tile_w: int = 320,
+    top_label: str = "REF",
+    bottom_label: str = "OUT",
+    metrics_out: Optional[List[Dict[str, Any]]] = None,
 ) -> Path:
-    """Top row = REF frames, Bottom row = OUT frames at identical timestamps."""
-    from PIL import Image, ImageDraw
+    """Top row = REF/BEFORE frames, Bottom row = OUT/AFTER frames at identical timestamps, with pixel delta %."""
+    from PIL import Image, ImageChops, ImageDraw
 
     if not pairs:
         raise RuntimeError("No comparison pairs provided.")
@@ -682,12 +685,22 @@ def build_compare_sheet(
         x = idx * tile_w
         im_r = Image.open(ref_p).convert("RGB").resize((tile_w, tile_h), Image.Resampling.LANCZOS)
         im_o = Image.open(out_p).convert("RGB").resize((tile_w, tile_h), Image.Resampling.LANCZOS)
+        diff_im = ImageChops.difference(im_r, im_o)
+        diff_px = list(diff_im.getdata())
+        mean_delta_pct = round(
+            100.0 * sum((r + g + b) / (3.0 * 255.0) for r, g, b in diff_px) / max(1, len(diff_px)),
+            2,
+        )
+        if metrics_out is not None:
+            metrics_out.append({"label": label, "meanPixelDeltaPct": mean_delta_pct})
         canvas.paste(im_r, (x, 0))
         canvas.paste(im_o, (x, tile_h + 28))
-        draw.rectangle([x + 4, 4, x + 120, 26], fill=(0, 0, 0))
-        draw.text((x + 8, 8), f"REF {label}", fill=(120, 255, 160))
-        draw.rectangle([x + 4, tile_h + 32, x + 120, tile_h + 54], fill=(0, 0, 0))
-        draw.text((x + 8, tile_h + 36), f"OUT {label}", fill=(255, 210, 110))
+        top_txt = f"{top_label} {label}"
+        bot_txt = f"{bottom_label} {label} (d={mean_delta_pct:.1f}%)"
+        draw.rectangle([x + 4, 4, x + min(tile_w - 6, max(120, len(top_txt) * 7 + 14)), 26], fill=(0, 0, 0))
+        draw.text((x + 8, 8), top_txt, fill=(120, 255, 160))
+        draw.rectangle([x + 4, tile_h + 32, x + min(tile_w - 6, max(155, len(bot_txt) * 7 + 14)), tile_h + 54], fill=(0, 0, 0))
+        draw.text((x + 8, tile_h + 36), bot_txt, fill=(255, 210, 110))
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     canvas.save(out_path)

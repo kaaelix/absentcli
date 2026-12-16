@@ -3091,10 +3091,10 @@ BATCH_ACTION_SCHEMAS: Dict[str, Dict[str, Any]] = {
         "example": {"action": "add-captions", "font": "assets/Bold.ttf", "font_size": 24, "motion": "pop-in", "items": [{"start_ms": 0, "end_ms": 1000, "text": "LINE ONE"}]},
     },
     "add-rig": {
-        "desc": "Insert a Multi-Null 3D Camera Rig ('camera3d') or 2-Level Velocity Null Rig ('velocity'); save_as exposes dotted sub-IDs ($rig.cam, $rig.root, $rig.last, $vel.beat0).",
+        "desc": "Insert a Multi-Null 3D Camera Rig ('camera3d') or 2-Level Velocity Null Rig ('velocity'); supports choreography archetypes (orbit_thirds, whip_relay, editorial_drift, dutch_pendulum) and exposes dotted sub-IDs ($rig.cam, $rig.root, $rig.last, $vel.beat0).",
         "required": [],
-        "optional": ["rig_type", "move", "sequence", "waypoints", "dur", "fov", "camera_z", "preset", "shake_mode", "with_focus_blur", "rack_focus", "focus_blur", "fog", "focus_strength", "focus_dof", "focus_distance", "fog_color", "fog_near", "fog_far", "beats_ms", "base_id", "save_as"],
-        "example": {"action": "add-rig", "rig_type": "camera3d", "sequence": ["crane-up", "vertigo"], "fog": {"color": "#0b0d18", "near_z": 1200, "far_z": 4200}, "save_as": "rig"},
+        "optional": ["rig_type", "choreography", "move", "sequence", "waypoints", "dur", "fov", "camera_z", "preset", "shake_mode", "with_focus_blur", "rack_focus", "focus_blur", "fog", "focus_strength", "focus_dof", "focus_distance", "fog_color", "fog_near", "fog_far", "beats_ms", "base_id", "save_as"],
+        "example": {"action": "add-rig", "rig_type": "camera3d", "choreography": "orbit_thirds", "beats_ms": [0, 1800, 3400, 5200], "fog": {"color": "#0b0d18", "near_z": 1200, "far_z": 4200}, "save_as": "rig"},
     },
     "style": {
         "desc": "Apply visual styles (corner_radius, gradient, path-stroke, border/borders, shadow) or camera blocks (fog, focus_blur, fov) to an existing layer.",
@@ -3155,6 +3155,12 @@ BATCH_ACTION_SCHEMAS: Dict[str, Dict[str, Any]] = {
         "required": ["id", "effect"],
         "optional": ["fx_index", "all"],
         "example": {"action": "remove-audio-fx", "id": "$bgm", "effect": "reverb"},
+    },
+    "auto-sfx": {
+        "desc": "Auto-place restrained transition <audio> SFX layers (whoosh, sub_hit, shutter_tick, or custom sfx_file) on the top 1-4 focal cuts/drops without drowning primary music.",
+        "required": [],
+        "optional": ["style", "sfx_file", "audio", "gain", "max_hits", "min_gap_ms", "timestamps_ms", "media_dir"],
+        "example": {"action": "auto-sfx", "style": "auto", "max_hits": 3, "gain": 0.22},
     },
     "set-material": {
         "desc": "Set or remove <material index='N' picture='...' tint='#AARRGGBB'/> overrides on a 3D <model> layer.",
@@ -3320,8 +3326,10 @@ def apply_batch_ops(
     global _BATCH_TREE_CTX
     import tempfile
     from .motion_gen import (
+        CAMERA_CHOREOGRAPHIES,
         CAMERA_MOVE_PRESETS,
         build_camera3d_rig,
+        build_camera_choreography_waypoints,
         build_camera_sequence_waypoints,
         build_dual_phase_xml,
         build_shape_morph_xml,
@@ -3738,7 +3746,13 @@ def apply_batch_ops(
                     root.attrib["depthOrder"] = "true"
                     cam_z = float(op.get("camera_z", -1250.0))
                     rack = [float(x) for x in op["rack_focus"]] if op.get("rack_focus") else None
-                    if op.get("sequence"):
+                    if op.get("choreography"):
+                        ch_key = str(op["choreography"]).strip().lower().replace("-", "_")
+                        b_ms = [float(b) for b in op["beats_ms"]] if op.get("beats_ms") else None
+                        wps = build_camera_choreography_waypoints(ch_key, beats_ms=b_ms, dur_sec=dur_s)
+                        if ch_key == "editorial_drift" and not rack:
+                            rack = [abs(cam_z) - 260.0, abs(cam_z), abs(cam_z) + 280.0]
+                    elif op.get("sequence"):
                         seq = op["sequence"] if isinstance(op["sequence"], list) else [m.strip() for m in str(op["sequence"]).split(",")]
                         wps = build_camera_sequence_waypoints(seq)
                     elif op.get("move"):
@@ -3858,6 +3872,38 @@ def apply_batch_ops(
                 )
             elif act == "delete":
                 r = delete_layer(scene_path, out_path, int(op["id"]))
+            elif act == "auto-sfx":
+                from .creative_tools import sync_sfx_on_root
+
+                sfx_mdir = Path(op["media_dir"]) if op.get("media_dir") else media_dir
+                if dry_run:
+                    with tempfile.TemporaryDirectory(prefix="amx_sfx_dry_") as sfx_td:
+                        sfx_res = sync_sfx_on_root(
+                            tree_mem.getroot(),
+                            scene_path=out_path,
+                            media_dir=Path(sfx_td),
+                            sfx_file=Path(op["sfx_file"]) if op.get("sfx_file") else None,
+                            audio_path=Path(op["audio"]) if op.get("audio") else None,
+                            style=str(op.get("style", "auto")),
+                            gain=float(op.get("gain", 0.22)),
+                            max_hits=int(op.get("max_hits", 4)),
+                            min_gap_ms=int(op.get("min_gap_ms", 1200)),
+                            timestamps_ms=[int(x) for x in op["timestamps_ms"]] if op.get("timestamps_ms") else None,
+                        )
+                else:
+                    sfx_res = sync_sfx_on_root(
+                        tree_mem.getroot(),
+                        scene_path=out_path,
+                        media_dir=sfx_mdir,
+                        sfx_file=Path(op["sfx_file"]) if op.get("sfx_file") else None,
+                        audio_path=Path(op["audio"]) if op.get("audio") else None,
+                        style=str(op.get("style", "auto")),
+                        gain=float(op.get("gain", 0.22)),
+                        max_hits=int(op.get("max_hits", 4)),
+                        min_gap_ms=int(op.get("min_gap_ms", 1200)),
+                        timestamps_ms=[int(x) for x in op["timestamps_ms"]] if op.get("timestamps_ms") else None,
+                    )
+                r = {"action": "auto-sfx", **sfx_res, "output": str(out_path)}
             else:
                 raise ValueError(f"Unknown batch action '{act}' at op #{idx_op}.")
 

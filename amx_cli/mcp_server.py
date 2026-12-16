@@ -45,6 +45,7 @@ from .android_tools import (
 from .audio_mixer import mix_xml_audio
 from .auditor import audit_scene
 from .cli import cmd_compare, cmd_render, cmd_sheet, cmd_still
+from .creative_tools import SFX_STYLES, VECTOR_GEN_KINDS, generate_vector_svg, sync_scene_sfx
 from .decompiler import decompile_xml, resolve_xml_sources, validate_xml
 from .deps import check_environment, run_setup
 from .editing_tools import (
@@ -70,8 +71,10 @@ from .media_tools import (
 )
 from .migrate import export_to_alight_motion, migrate_xml_file
 from .motion_gen import (
+    CAMERA_CHOREOGRAPHIES,
     CAMERA_MOVE_PRESETS,
     build_camera3d_rig,
+    build_camera_choreography_waypoints,
     build_camera_sequence_waypoints,
     build_dual_phase_xml,
     build_path_follow_xml,
@@ -320,15 +323,18 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "amx_compare_ref",
-        "description": "Build a top=REF / bottom=OUT comparison PNG at identical timestamps between a reference MP4 and an XML scene. Pass return_image=true to receive inline base64 PNG.",
+        "description": "Build a top=REF/BEFORE vs bottom=OUT/AFTER comparison PNG sheet (with pixel delta %) or side-by-side .mp4 preview between a reference (.mp4, .xml, or .amproj) and a target .xml scene.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "reference": {"type": "string"},
-                "scene": {"type": "string"},
-                "times": {"type": "string", "description": "Comma-separated seconds, e.g. '1,4,8,11,15,18'"},
-                "out": {"type": "string"},
+                "reference": {"type": "string", "description": "Reference video (.mp4) OR previous revision scene (.xml / .amproj)"},
+                "scene": {"type": "string", "description": "Target rendered scene .xml"},
+                "times": {"type": "string", "description": "Optional comma-separated seconds (auto-samples 5 timestamps when omitted)"},
+                "start": {"type": "number", "description": "Optional start time (seconds) when out ends with .mp4"},
+                "end": {"type": "number", "description": "Optional end time (seconds) when out ends with .mp4"},
+                "out": {"type": "string", "description": "Output .png sheet or side-by-side .mp4 path"},
                 "media_dir": {"type": "string"},
+                "ref_media_dir": {"type": "string"},
                 "extra_effects": {"type": "array", "items": {"type": "string"}},
                 "tile_width": {"type": "integer", "default": 320},
                 "no_cache": {"type": "boolean", "default": False},
@@ -337,7 +343,7 @@ TOOLS: List[Dict[str, Any]] = [
                 "workers": {"type": "integer", "default": 0},
                 "return_image": {"type": "boolean", "default": False},
             },
-            "required": ["reference", "scene", "times", "out"],
+            "required": ["reference", "scene", "out"],
         },
     },
     {
@@ -654,7 +660,8 @@ TOOLS: List[Dict[str, Any]] = [
                 "width": {"type": "integer", "default": 1080},
                 "height": {"type": "integer", "default": 1080},
                 "preset": {"type": "string", "default": "smooth"},
-                "move": {"type": "string", "enum": sorted(CAMERA_MOVE_PRESETS.keys()), "description": "Single 3D camera move preset (14 built-in: dolly-in/out, crash-zoom, vertigo, orbit, whip-left/right, crane-up, dutch-push, rack-focus, swoop, pan-left/right, handheld)"},
+                "choreography": {"type": "string", "enum": list(CAMERA_CHOREOGRAPHIES), "description": "Non-repeating multi-shot 3D camera choreography archetype (orbit_thirds, whip_relay, editorial_drift, dutch_pendulum)"},
+                "move": {"type": "string", "enum": sorted(CAMERA_MOVE_PRESETS.keys()), "description": "Single 3D camera move preset"},
                 "sequence": {"type": "array", "items": {"type": "string", "enum": sorted(CAMERA_MOVE_PRESETS.keys())}, "description": "Multi-shot camera move sequence chained across the timeline (e.g. ['crane-up', 'whip-right', 'vertigo', 'orbit'])"},
                 "waypoints": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}, "description": "Custom waypoints [t, x, y, z, roll, pitch?, yaw?, fov?]"},
                 "fov": {"type": "number", "default": 45.0},
@@ -1203,6 +1210,46 @@ TOOLS: List[Dict[str, Any]] = [
             "required": ["shape_a", "shape_b"],
         },
     },
+    {
+        "name": "amx_sfx_sync",
+        "description": "Auto-place restrained studio transition <audio> SFX layers (whoosh, sub_hit, shutter_tick, or custom sfx_file) onto the top 1-4 focal cuts/drops of a scene.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "scene": {"type": "string"},
+                "out": {"type": "string"},
+                "media_dir": {"type": "string"},
+                "style": {"type": "string", "enum": list(SFX_STYLES), "default": "auto"},
+                "sfx_file": {"type": "string"},
+                "audio": {"type": "string"},
+                "gain": {"type": "number", "default": 0.22},
+                "max_hits": {"type": "integer", "default": 4},
+                "min_gap_ms": {"type": "integer", "default": 1200},
+                "timestamps_ms": {"type": "array", "items": {"type": "integer"}},
+            },
+            "required": ["scene"],
+        },
+    },
+    {
+        "name": "amx_vector_gen",
+        "description": "Generate audio-driven RMS waveform SVGs or precision canvas-matched editorial vector SVGs (editorial_grid, film_frame, crop_marks) ready for add-svg.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "out": {"type": "string", "description": "Output .svg file path"},
+                "kind": {"type": "string", "enum": list(VECTOR_GEN_KINDS), "default": "waveform"},
+                "audio": {"type": "string", "description": "Optional audio/video file to extract real RMS waveform bars from"},
+                "width": {"type": "integer", "default": 1080},
+                "height": {"type": "integer", "default": 240},
+                "color": {"type": "string", "default": "#ffffffff"},
+                "stroke_width": {"type": "number", "default": 2.0},
+                "bars": {"type": "integer", "default": 48},
+                "waveform_style": {"type": "string", "enum": ["mirror", "bars", "line"], "default": "mirror"},
+                "margin_pct": {"type": "number", "default": 0.07},
+            },
+            "required": ["out"],
+        },
+    },
 ]
 
 
@@ -1360,19 +1407,23 @@ def _call_tool(name: str, args: Dict[str, Any]) -> Any:
             _NS(
                 reference=args["reference"],
                 scene=args["scene"],
-                times=args["times"],
+                times=args.get("times", ""),
+                start=args.get("start"),
+                end=args.get("end"),
                 tile_width=int(args.get("tile_width", 320)),
                 out=args["out"],
                 media_dir=args.get("media_dir"),
+                ref_media_dir=args.get("ref_media_dir"),
                 extra_effects=args.get("extra_effects") or [],
                 no_cache=bool(args.get("no_cache", False)),
                 no_migrate=bool(args.get("no_migrate", False)),
                 cache_dir=args.get("cache_dir"),
                 workers=int(args.get("workers", 0)),
+                json=False,
             )
         )
         res_out = {"ok": True, "out": args["out"]}
-        if args.get("return_image"):
+        if args.get("return_image") and str(args["out"]).lower().endswith(".png"):
             res_out["_mcpImagePath"] = args["out"]
         return res_out
     if name == "amx_probe_media":
@@ -1570,7 +1621,13 @@ def _call_tool(name: str, args: Dict[str, Any]) -> Any:
         if rtype == "camera3d":
             rack_vals = [float(x) for x in args["rack_focus"]] if args.get("rack_focus") else None
             cam_z = float(args.get("camera_z", -1250.0))
-            if args.get("sequence"):
+            if args.get("choreography"):
+                ch_key = str(args["choreography"]).strip().lower().replace("-", "_")
+                ch_beats = [float(b) for b in args["beats_ms"]] if args.get("beats_ms") else None
+                wps = build_camera_choreography_waypoints(ch_key, beats_ms=ch_beats, dur_sec=float(args.get("dur", 10.0)))
+                if ch_key == "editorial_drift" and not rack_vals:
+                    rack_vals = [abs(cam_z) - 260.0, abs(cam_z), abs(cam_z) + 280.0]
+            elif args.get("sequence"):
                 seq_moves = [str(m) for m in args["sequence"]]
                 wps = build_camera_sequence_waypoints(seq_moves)
                 if "rack-focus" in [m.lower() for m in seq_moves] and not rack_vals:
@@ -1991,6 +2048,33 @@ def _call_tool(name: str, args: Dict[str, Any]) -> Any:
             pingpong=bool(args.get("pingpong", False)),
             out_xml=Path(args["out"]) if args.get("out") else None,
         )
+    if name == "amx_sfx_sync":
+        return sync_scene_sfx(
+            Path(args["scene"]),
+            out_path=Path(args["out"]) if args.get("out") else None,
+            media_dir=Path(args["media_dir"]) if args.get("media_dir") else None,
+            sfx_file=Path(args["sfx_file"]) if args.get("sfx_file") else None,
+            audio_path=Path(args["audio"]) if args.get("audio") else None,
+            style=str(args.get("style", "auto")),
+            gain=float(args.get("gain", 0.22)),
+            max_hits=int(args.get("max_hits", 4)),
+            min_gap_ms=int(args.get("min_gap_ms", 1200)),
+            timestamps_ms=[int(x) for x in args["timestamps_ms"]] if args.get("timestamps_ms") else None,
+        )
+    if name == "amx_vector_gen":
+        res_v = generate_vector_svg(
+            kind=str(args.get("kind", "waveform")),
+            out_svg=Path(args["out"]),
+            width=int(args.get("width", 1080)),
+            height=int(args.get("height", 240)),
+            color=str(args.get("color", "#ffffffff")),
+            stroke_width=float(args.get("stroke_width", 2.0)),
+            audio_path=Path(args["audio"]) if args.get("audio") else None,
+            bars=int(args.get("bars", 48)),
+            waveform_style=str(args.get("waveform_style", "mirror")),
+            margin_pct=float(args.get("margin_pct", 0.07)),
+        )
+        return {k: v for k, v in res_v.items() if k != "svg"}
     raise ValueError(f"Unknown tool: {name}")
 
 

@@ -2,7 +2,7 @@
 name: absentcli
 description: >-
   Complete operational manual for absentcli, the headless AbsentMotion (C++20 + Skia)
-  motion graphics CLI and 61-tool MCP server. Use whenever creating, editing,
+  motion graphics CLI and 63-tool MCP server. Use whenever creating, editing,
   migrating, decompiling, validating, packaging (.amproj), or rendering
   AbsentMotion/Alight Motion XML scenes, writing Keyflow curves, building
   camera/null rigs, or applying AbsentMotion effects.
@@ -10,10 +10,11 @@ description: >-
 
 # `absentcli` Technical Manual
 
-`absentcli` wraps AbsentMotion's C++20 + Skia rendering engine (`amx_render`) with 60 CLI commands and 61 MCP tools. Every render runs natively headless without a browser.
+`absentcli` wraps AbsentMotion's C++20 + Skia rendering engine (`amx_render`) with 63 CLI commands and 63 MCP tools. Every render runs natively headless without a browser.
 
 Read the specialized reference files before writing complex XML or choosing parameters:
 
+- [Creative Direction, Anti-Slop Diagnostics, and Multilingual Typography](./references/creative-direction-and-anti-slop.md)
 - [Verified Effects Catalog (all 251 `absent.*` effects)](./references/effects-catalog.md)
 - [Keyflow, Easing, Rigs, and Motion](./references/keyflow-and-motion.md)
 - [Motion Transitions Playbook](./references/motion-transitions.md)
@@ -23,29 +24,40 @@ Read the specialized reference files before writing complex XML or choosing para
 - [Pro Editor Patterns and Study Recipes](./references/pro-edit-patterns.md)
 - [3D Scenes, Cameras, Lights, Models, and 3D Effects](./references/3d-camera-and-models.md)
 - [XML Schema, Layers, Styles, Shapes, and Audio](./references/xml-schema-and-layers.md)
-- [Complete CLI (60 Commands) and MCP (61 Tools) Reference](./references/cli-and-mcp-reference.md)
+- [Complete CLI (63 Commands) and MCP (63 Tools) Reference](./references/cli-and-mcp-reference.md)
 - [Study Example XML 1: Velocity Edit + 3-Layer CC + Exclude Shutter](./examples/velocity_edit_study.xml)
 - [Study Example XML 2: Chained 3D Camera + Multi-Null Z-Dolly + Kinetic Typography](./examples/camera3d_kinetic_study.xml)
 
-## 1. Collaborative Discovery, Uncertainty Gate, and Step-by-Step User Audit (Mandatory)
+## 1. Collaborative Discovery, Creative Direction Brief, and Step-by-Step User Audit (Mandatory)
 
-Follow this human-in-the-loop workflow on every new edit or redesign unless the user explicitly tells you to skip directly to a finished render:
+Follow this human-in-the-loop workflow on every new edit or redesign unless the user explicitly tells you to skip directly to a finished render (full rules in [creative-direction-and-anti-slop.md](./references/creative-direction-and-anti-slop.md)):
 
-1. **Deep Brainstorming Before Writing Any XML:**
-   Do not jump straight into generating a full `scene.xml` from a broad or open prompt. Run focused discovery rounds (3-5 sharp questions per round, drilling down to root creative decisions) until the brief is concrete:
-   - Goal, target platform, aspect ratio, FPS, and total duration.
-   - Visual direction and references (mood, typography style, font pairing, color palette, CC look, 2D vs 3D camera depth).
-   - Audio, pacing, and beat structure (track, drops, lyrics, subtle vs punchy cuts, SFX style).
-   - Scene-by-scene outline (intro, build, drop, outro) and which assets the user supplies vs which to fetch (`amx asset-search`, `amx svg-search`, `amx sfx-search`, `amx fonts --online`).
-   Keep the dialogue going from initial concept through every review stage until the final delivery is approved.
+0. **Revision Triage on Existing Scenes:**
+   When given an existing `.xml` or `.amproj` to improve, inspect it first (`amx view --tree`, `amx audit`) and classify the scope before editing:
+   - **Full Rebuild:** Broken pacing, broken coordinates, repetitive mechanical cuts, or clashing palette/fonts across the piece.
+   - **Targeted Polish:** Working pacing, rig, and mood with isolated defects. Fix only the flawed layers and preserve working curves and layout.
+   - **Already Solid:** Clean audit, strong beat sync, and clear hierarchy. Say so plainly and suggest at most 2-3 optional micro-tweaks instead of churning good work.
+
+1. **Deep Brainstorming and the 5-Line Motion Direction Brief:**
+   Do not jump straight into generating a full `scene.xml` from a broad or open prompt. Run focused discovery rounds (3-5 sharp questions per round, drilling down to root creative decisions) until you can lock the **5-Line Motion Direction Brief**:
+   - **Piece:** Format, aspect ratio, FPS, duration, and audio anchor in one plain sentence.
+   - **Tone:** 2-3 concrete, physical adjectives (ban empty filler words like `clean`, `modern`, `cinematic`, `aesthetic`, `smooth`, `sleek`, `minimal`, `premium`).
+   - **Visual World:** Materials, lighting, and a 4-6 color `#AARRGGBB` ramp from `amx palette` (with 1 focal accent kept under 10% of screen area).
+   - **Focal Moments (1-2 Max):** Exact `dropsMs` or chorus peaks where camera depth and optical energy climax, keeping surrounding intro/verse holds calm.
+   - **Signature Motif (Pick 1):** One recurring editorial detail unique to this piece instead of five scattered gimmicks.
+   Keep the dialogue going from initial concept through every review stage until final delivery is approved.
 
 2. **Uncertainty Gate (Do Not Guess Into Generic Output):**
    If key creative or technical choices remain unclear (style, font, palette, transition feel, framing, or timing) and pushing forward would force assumptions that produce generic, templated output, **stop and state your doubt plainly**. Tell the user exactly which decisions are missing, why guessing risks weak output, and offer 2-3 concrete options to unblock the next step.
 
 3. **User Override ("Just Proceed / Finish It"):**
-   If the user explicitly instructs you to continue without more questions (for example, *"just finish it"*, *"your call"*, *"go straight to the end"*), stop asking immediately. Lock concrete, non-generic choices grounded in `amx beats` and `amx palette`, briefly state the locked direction, and execute cleanly to completion.
+   If the user explicitly instructs you to continue without more questions (for example, *"just finish it"*, *"your call"*, *"go straight to the end"*), stop asking immediately. Lock a concrete 5-Line Motion Direction Brief grounded in `amx beats` and `amx palette`, briefly state the locked direction, and execute cleanly to completion.
 
-4. **One-by-One Review and Fast 3-5s Low-Res Draft Audits:**
+4. **Two-Pass Storyboard and Anti-Default Self-Critique (Before `amx batch`):**
+   - **Pass 1:** Draft a beat-mapped section plan (`[start-end ms] | move | focal layer | energy 1-5`) and an ASCII composition wireframe of the hero frame showing safe zones, alignment axis, and negative space for typography.
+   - **Pass 2:** Test Pass 1 against your own first-impulse AI reflexes (including second-gen cliches like gratuitous `REC` HUD overlays on non-tech edits, coloring one random word per lyric line, or repeating identical `fade + slide-up` and `zoom + flash` on every beat). Revise at least 1-2 predictable defaults before building JSON ops.
+
+5. **One-by-One Review and Fast 3-5s Low-Res Draft Audits:**
    Never build an entire 20-30s timeline in the dark and hand over a single final MP4. Present outputs one milestone at a time so the user can audit and steer each part:
    - **Stage A (Styleframe / Lookdev):** Render 1-2 key frames (`amx still` with `--guides`) to review typography, composition, palette, and CC before animating the full timeline.
    - **Stage B (Fast 3-5s Low-Res Motion & Transition Drafts):** Static contact sheets (`amx sheet`) check layout, but cannot convey Keyflow curve snap, overshoot, transition feel, or beat/SFX sync. For each key transition or 3-5 second segment, render a fast low-resolution proxy MP4 (`480p`/`540p`, `24-30fps`, `--fast-blur`, `--crf 28`, `--preset ultrafast`, keeping audio enabled) so the user can judge the motion and effects within seconds:
@@ -55,7 +67,7 @@ Follow this human-in-the-loop workflow on every new edit or redesign unless the 
        --fast-blur --crf 28 --preset ultrafast --workers 2 --media-dir ./assets -o draft_cut1.mp4
      ```
      Because the Smart Render Cache hashes resolution and `--fast-blur`, low-res drafts never pollute final 1080p cache entries. Ask the user directly whether the transition effect, speed, and feel work before moving to the next segment.
-   - **Stage C (Full-Timeline Technical & Visual Audit):** Run `amx audit scene.xml --media-dir ./assets --visual -o qa_audit.png`, show findings and fixes, and confirm everything is clean.
+   - **Stage C (Subtraction Pass, Swap Test & Full-Timeline Audit):** Run the **Subtraction Pass** (remove at least 1 excess glow, HUD label, or redundant shake diluting the focal moment) and the **Track & Subject Swap Test** (*"If the song and subject were swapped, would this edit still feel interchangeable?"*). Run `amx audit scene.xml --media-dir ./assets --visual -o qa_audit.png`, show findings and fixes, and confirm everything is clean.
    - **Stage D (Final Full-Quality Render & Packaging):** Render at full target resolution and FPS (without `--fast-blur`) and package `.amproj` only after the user approves the reviewed drafts.
 
 ## 2. Hard Effect Allowlist Rule (Mandatory)
@@ -132,10 +144,14 @@ amx layer add-audio-fx ./my_project/scene.xml -o ./my_project/scene.xml --id 900
 
 # Bulk declarative build from scratch (50-200+ layers, validated, 1 atomic write, zero raw XML)
 amx batch ./my_project/scene.xml ops.json --init --validate --media-dir ./my_project/assets
-# Test ops safely without writing disk, or inspect exact JSON keys for any of the 41 batch actions
+# Test ops safely without writing disk, or inspect exact JSON keys for any of the 42 batch actions
 amx batch ./my_project/scene.xml ops.json --dry-run --validate
 amx batch --list-actions
 amx batch --schema add-rig
+
+# Generate audio-driven waveform or editorial vector SVGs and sync restrained transition SFX
+amx vector-gen -o ./my_project/assets/wave.svg --kind waveform --audio ./track.wav --bars 48
+amx sfx-sync ./my_project/scene.xml --media-dir ./my_project/assets --style auto --max-hits 3
 ```
 
 ### Closed-Loop Full-Timeline Audit, Motion Kinematics, and Visual QA Before Final Render
@@ -155,8 +171,10 @@ amx still scene.xml --time 4.80 -o check.png --guides thirds --media-dir ./asset
 # 6 FPS transition strip (MCP: amx_render_sheet with return_image=true)
 amx sheet scene.xml --from 4.5 --to 5.5 --fps 6 --cols 6 --guides thirds -o strip.png --media-dir ./assets --workers 2
 
-# Side-by-side REF vs OUT check (MCP: amx_compare_ref with return_image=true)
+# Side-by-side REF vs OUT or BEFORE (v1.xml) vs AFTER (v2.xml) PNG sheet or MP4 preview
 amx compare ref.mp4 scene.xml --times "0.2,4.8,10.0,15.5" -o compare.png --media-dir ./assets --workers 2
+amx compare draft_v1.xml draft_v2.xml -o before_after.png --media-dir ./assets
+amx compare draft_v1.xml draft_v2.xml --from 0 --to 4 -o before_after.mp4 --media-dir ./assets
 ```
 
 ### Fast Cached & Partial Rendering
@@ -196,3 +214,4 @@ Before delivering any edited scene or final video:
 3. Every `<effect id="...">` in the XML matches an exact ID in [effects-catalog.md](./references/effects-catalog.md).
 4. Keyframes on every transition use normalized `t` in `[0.0, 1.0]` with mirrored Keyflow curves across cuts.
 5. `amx probe <out.mp4>` confirms exact target resolution, FPS, duration, video codec, and synced audio stream.
+6. The piece passes both exit gates in [creative-direction-and-anti-slop.md](./references/creative-direction-and-anti-slop.md): at least one redundant accessory effect/layer was stripped during the **Subtraction Pass**, and the edit passes the **Track & Subject Swap Test** (non-interchangeable pacing, source-matched palette, and 1 consistent Signature Motif).

@@ -123,7 +123,80 @@ CAMERA_MOVE_PRESETS: Dict[str, List[Tuple[float, ...]]] = {
     "crane-up": [(0.0, 0, 140, -100, 0, 10, 0), (1.0, 0, -140, -240, 0, -12, 0)],
     "dutch-push": [(0.0, -90, 60, -60, 0, 4, -8, 48.0), (1.0, 70, -30, -360, -10, -3, 8, 38.0)],
     "rack-focus": [(0.0, -70, 0, -120, -1.5, 0, -3), (1.0, 70, 0, -220, 1.5, 0, 3)],
+    "orbit-thirds": [(0.0, -165, -35, -80, -3.5, 2.5, -10), (0.5, 145, 25, -320, 3.0, -2.0, 9), (1.0, 165, -20, -240, 1.5, 1.0, 10)],
+    "editorial-drift": [(0.0, -85, 45, -40, -1.2, 2.0, -4.5, 44.0), (1.0, 65, -30, -190, 1.4, -1.5, 4.0, 42.0)],
+    "dutch-pendulum": [(0.0, -110, 20, -90, -7.0, 1.5, -6), (0.5, 110, -25, -310, 7.0, -2.0, 6), (1.0, 0, 0, -180, -2.0, 0, 0)],
 }
+
+CAMERA_CHOREOGRAPHIES: Tuple[str, ...] = (
+    "orbit_thirds",
+    "whip_relay",
+    "editorial_drift",
+    "dutch_pendulum",
+)
+
+
+def build_camera_choreography_waypoints(
+    choreography: str,
+    beats_ms: Optional[List[float]] = None,
+    dur_sec: float = 10.0,
+) -> List[Tuple[float, ...]]:
+    """Generate non-repeating multi-shot 3D camera waypoints anchored to beat timestamps (or musical phrases) so camera motion never stalls in dead-center push-in."""
+    key = choreography.strip().lower().replace("-", "_")
+    if key not in CAMERA_CHOREOGRAPHIES:
+        raise ValueError(f"Unknown camera choreography '{choreography}'. Available: {', '.join(CAMERA_CHOREOGRAPHIES)}")
+    total_ms = max(500.0, float(dur_sec) * 1000.0)
+    anchors: List[float] = [0.0]
+    if beats_ms:
+        for b in sorted(float(x) for x in beats_ms):
+            u = b / total_ms
+            if 0.06 <= u <= 0.94 and (u - anchors[-1]) >= 0.10:
+                anchors.append(round(u, 5))
+    if len(anchors) < 3:
+        n_seg = 3 if key == "editorial_drift" else 4
+        anchors = [round(i / n_seg, 5) for i in range(n_seg + 1)]
+    elif anchors[-1] < 0.96:
+        anchors.append(1.0)
+    else:
+        anchors[-1] = 1.0
+
+    # Pose palette per archetype: (x, y, z, roll, pitch, yaw, fov) - cycles axes so back-to-back segments never clone
+    if key == "orbit_thirds":
+        poses = [
+            (-170.0, -35.0, -90.0, -3.0, 2.2, -10.5, 44.0),
+            (160.0, 40.0, -310.0, 2.8, -2.5, 9.5, 42.0),
+            (-135.0, 75.0, -440.0, -2.2, -4.0, -8.0, 46.0),
+            (175.0, -55.0, -210.0, 3.2, 3.0, 11.0, 43.0),
+        ]
+    elif key == "whip_relay":
+        # Cycles: +X lateral whip -> -Z depth punch -> -Y crane drop -> dutch roll pull-back
+        poses = [
+            (-190.0, 0.0, -80.0, -3.5, 0.0, -11.0, 45.0),
+            (185.0, 10.0, -120.0, 4.0, -1.0, 11.0, 46.0),
+            (40.0, -20.0, -520.0, -1.5, 1.5, 2.5, 50.0),
+            (-60.0, -155.0, -280.0, 2.0, 9.5, -4.0, 44.0),
+            (95.0, 55.0, -160.0, -8.5, -3.5, 6.0, 42.0),
+        ]
+    elif key == "editorial_drift":
+        poses = [
+            (-95.0, 45.0, -30.0, -1.2, 2.2, -4.5, 44.0),
+            (75.0, -25.0, -175.0, 1.4, -1.6, 3.8, 42.0),
+            (-55.0, -40.0, -260.0, -0.9, 1.8, -2.8, 41.0),
+            (85.0, 20.0, -140.0, 1.1, -1.2, 4.0, 43.0),
+        ]
+    else:  # dutch_pendulum
+        poses = [
+            (-115.0, 25.0, -90.0, -7.0, 1.8, -6.5, 45.0),
+            (120.0, -30.0, -340.0, 7.2, -2.2, 6.8, 47.0),
+            (-95.0, -45.0, -210.0, -5.8, 2.6, -5.2, 43.0),
+            (80.0, 30.0, -410.0, 6.4, -1.8, 4.8, 46.0),
+        ]
+
+    wps: List[Tuple[float, ...]] = []
+    for idx, t_u in enumerate(anchors):
+        px, py, pz, pr, pp, pyw, pfov = poses[idx % len(poses)]
+        wps.append((t_u, px, py, pz, pr, pp, pyw, pfov))
+    return wps
 
 
 def _unpack_waypoint(wp: Tuple[float, ...]) -> Tuple[float, float, float, float, float, float, float, Optional[float]]:

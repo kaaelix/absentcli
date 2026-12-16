@@ -119,7 +119,7 @@ Control how an `<embedScene>` plays when its outer duration differs from its inn
 | `retime="off"` (default) | Plays linearly at `local * speed` (from `speed="..."` or `<speedMap>`). |
 | `retime="blank"` | Plays once to `totalTime`, then disappears (blank) for remaining outer duration. |
 | `retime="stretch"` | Keeps intro `[0..retimeIn]` and outro `[retimeOut..totalTime]` at 1x speed; stretches middle `[retimeIn..retimeOut]` to fill any outer length (9-slice temporal scaling for reusable Elements). |
-| `retime="loop"` | Keeps intro and outro at 1x speed; loops the middle `[retimeIn..retimeOut]` seamlessly. |
+| `retime="loop"` | Keeps intro and outro at 1x speed; loops the middle `[retimeIn..retimeOut]` continuously. |
 | `retime="loop-stretch"` | Keeps intro and outro at 1x speed; repeats the middle an integer number of times and stretches each cycle slightly so the loop never cuts off mid-cycle. |
 | `retime="freeze"` | Plays intro + middle, holds the last middle frame until the outro window, then plays outro. |
 | `<frame><kf .../></frame>` | Explicit frame-index time remapping overriding `retime` (generate smooth speedramps with `amx speedramp`). |

@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import math
 import re
+import statistics
+import struct
+import unicodedata
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from .media_tools import check_color_contrast
 
@@ -257,6 +260,183 @@ _HEAVY_STYLIZED_FX = {
     "absent.chromaticzoomblur",
 }
 
+_TRANSIENT_IMPACT_FX_PROPS: Dict[str, Tuple[str, float]] = {
+    "absent.rgbsplit": ("strength", 0.015),
+    "absent.glitch": ("intensity", 0.03),
+    "absent.tileshift": ("strength", 0.02),
+    "absent.radialblur": ("zoom", 0.03),
+    "absent.directionalblur": ("blurLength", 4.0),
+    "absent.chromaticzoomblur": ("amount", 0.05),
+}
+
+_RE_ARABIC = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]")
+_RE_HEBREW = re.compile(r"[\u0590-\u05FF]")
+_RE_CJK = re.compile(r"[\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF]")
+_CMAP_CACHE: Dict[str, Optional[Set[int]]] = {}
+
+
+def _load_font_cmap_codepoints(font_path: Path) -> Optional[Set[int]]:
+    """Pure-stdlib SFNT (.ttf/.otf) binary cmap parser returning all supported Unicode codepoints with non-zero glyph IDs."""
+    key = str(font_path.resolve())
+    if key in _CMAP_CACHE:
+        return _CMAP_CACHE[key]
+    try:
+        data = font_path.read_bytes()
+        if len(data) < 16 or data[:4] not in (b"\x00\x01\x00\x00", b"OTTO", b"true", b"typ1"):
+            _CMAP_CACHE[key] = None
+            return None
+        num_tables = struct.unpack_from(">H", data, 4)[0]
+        cmap_off = 0
+        for i in range(num_tables):
+            rec = 12 + i * 16
+            if rec + 16 > len(data):
+                break
+            tag, _, off, _ = struct.unpack_from(">4sIII", data, rec)
+            if tag == b"cmap":
+                cmap_off = off
+                break
+        if cmap_off == 0 or cmap_off + 4 > len(data):
+            _CMAP_CACHE[key] = None
+            return None
+        num_sub = struct.unpack_from(">H", data, cmap_off + 2)[0]
+        cps: Set[int] = set()
+        seen_sub_offs: Set[int] = set()
+        for i in range(num_sub):
+            srec = cmap_off + 4 + i * 8
+            if srec + 8 > len(data):
+                break
+            _, _, rel_off = struct.unpack_from(">HHI", data, srec)
+            soff = cmap_off + rel_off
+            if soff in seen_sub_offs or soff + 4 > len(data):
+                continue
+            seen_sub_offs.add(soff)
+            fmt = struct.unpack_from(">H", data, soff)[0]
+            if fmt == 12 and soff + 16 <= len(data):
+                num_groups = struct.unpack_from(">I", data, soff + 12)[0]
+                pos = soff + 16
+                for _ in range(num_groups):
+                    if pos + 12 > len(data):
+                        break
+                    sc, ec, sg = struct.unpack_from(">III", data, pos)
+                    pos += 12
+                    if ec >= sc and (ec - sc) <= 0x20000:
+                        start_valid = sc + 1 if sg == 0 else sc
+                        if start_valid <= ec:
+                            cps.update(range(start_valid, ec + 1))
+            elif fmt == 4 and soff + 14 <= len(data):
+                seg_count_x2 = struct.unpack_from(">H", data, soff + 6)[0]
+                seg_count = seg_count_x2 // 2
+                end_off = soff + 14
+                start_off = end_off + seg_count_x2 + 2
+                delta_off = start_off + seg_count_x2
+                range_off = delta_off + seg_count_x2
+                if range_off + seg_count_x2 > len(data):
+                    continue
+                end_codes = struct.unpack_from(f">{seg_count}H", data, end_off)
+                start_codes = struct.unpack_from(f">{seg_count}H", data, start_off)
+                id_deltas = struct.unpack_from(f">{seg_count}h", data, delta_off)
+                id_ranges = struct.unpack_from(f">{seg_count}H", data, range_off)
+                for s_idx in range(seg_count):
+                    sc, ec = start_codes[s_idx], end_codes[s_idx]
+                    if sc == 0xFFFF and ec == 0xFFFF:
+                        continue
+                    delta = id_deltas[s_idx]
+                    iro = id_ranges[s_idx]
+                    if iro == 0:
+                        for c in range(sc, ec + 1):
+                            if ((c + delta) & 0xFFFF) != 0:
+                                cps.add(c)
+                    else:
+                        iro_pos = range_off + s_idx * 2
+                        for c in range(sc, ec + 1):
+                            gpos = iro_pos + iro + (c - sc) * 2
+                            if gpos + 2 <= len(data):
+                                gid = struct.unpack_from(">H", data, gpos)[0]
+                                if gid != 0 and ((gid + delta) & 0xFFFF) != 0:
+                                    cps.add(c)
+        _CMAP_CACHE[key] = cps if cps else None
+        return _CMAP_CACHE[key]
+    except Exception:
+        _CMAP_CACHE[key] = None
+        return None
+
+
+def _resolve_layer_font_file(el: ET.Element, scene_dir: Path, media_dir: Optional[Path]) -> Optional[Path]:
+    raw_fp = (el.attrib.get("_fontPath") or "").strip()
+    if not raw_fp:
+        f_attr = el.attrib.get("font", "")
+        if "name=" in f_attr:
+            raw_fp = f_attr.split("name=", 1)[1].split("&", 1)[0].strip()
+    if not raw_fp:
+        return None
+    builtin_dirs = [
+        Path(__file__).resolve().parent.parent.parent / "AbsentMotion" / "assets" / "fonts",
+        Path("/root/.cache/absentcli/fonts"),
+        Path.home() / ".cache" / "absentcli" / "fonts",
+    ]
+    cands = [Path(raw_fp), scene_dir / raw_fp, scene_dir / Path(raw_fp).name]
+    if media_dir:
+        cands.extend([media_dir / raw_fp, media_dir / Path(raw_fp).name])
+    for bd in builtin_dirs:
+        if bd.is_dir():
+            cands.append(bd / Path(raw_fp).name)
+    for cand in cands:
+        if cand.is_file():
+            return cand
+    return None
+
+
+def _normalize_font_family_key(el: ET.Element) -> str:
+    fam = (el.attrib.get("_fontFamily") or "").strip()
+    if not fam:
+        raw_fp = (el.attrib.get("_fontPath") or "").strip()
+        if raw_fp:
+            fam = Path(raw_fp).stem
+        else:
+            f_attr = el.attrib.get("font", "")
+            if "name=" in f_attr:
+                fam = Path(f_attr.split("name=", 1)[1].split("&", 1)[0].strip()).stem
+            else:
+                fam = f_attr.strip()
+    if not fam:
+        return ""
+    cleaned = re.sub(r"[-_\s]*(regular|bold|medium|semibold|extrabold|light|thin|black|italic|variablefont.*|wght.*)$", "", fam, flags=re.I)
+    return cleaned.strip().lower() or fam.strip().lower()
+
+
+def _qsign(delta: float, eps: float = 1e-2) -> int:
+    return 1 if delta > eps else (-1 if delta < -eps else 0)
+
+
+def _layer_motion_fingerprint(el: ET.Element) -> Tuple[Any, ...]:
+    sig: List[Any] = []
+    tr = el.find("transform")
+    if tr is not None:
+        for ch_name, dim, dflt, eps in (
+            ("location", 3, [0.0, 0.0, 0.0], 4.0),
+            ("scale", 2, [1.0, 1.0], 0.03),
+            ("rotation", 1, [0.0], 0.8),
+            ("opacity", 1, [1.0], 0.08),
+            ("tilt", 2, [0.0, 0.0], 1.0),
+        ):
+            ch = tr.find(ch_name)
+            if ch is not None and len(ch.findall("kf")) >= 2:
+                v0 = _eval_channel(ch, 0.0, dim, dflt)
+                vm = _eval_channel(ch, 0.5, dim, dflt)
+                v1 = _eval_channel(ch, 1.0, dim, dflt)
+                d_in = tuple(_qsign(vm[i] - v0[i], eps) for i in range(dim))
+                d_out = tuple(_qsign(v1[i] - vm[i], eps) for i in range(dim))
+                if any(d_in) or any(d_out):
+                    sig.append((ch_name, d_in, d_out))
+    for ef in el.findall("effect"):
+        if ef.attrib.get("hidden", "false").lower() == "true":
+            continue
+        eid = ef.attrib.get("id", "")
+        if eid in ("absent.texttransform", "absent.textprogress", "absent.textrandomizer", "absent.radialblur", "absent.directionalblur", "absent.exposure", "absent.wipe"):
+            if ef.findall(".//kf"):
+                sig.append(("fx", eid))
+    return tuple(sig)
+
 
 def audit_scene(
     scene_path: Path,
@@ -334,19 +514,7 @@ def audit_scene(
 
     def _measure_text_px(el: ET.Element, txt: str, px_sz: float, wrap_w: float) -> Tuple[float, float]:
         """Measure rendered text width/height using real TTF/OTF glyph metrics via Pillow when font file is available."""
-        raw_fp = (el.attrib.get("_fontPath") or "").strip()
-        if not raw_fp:
-            f_attr = el.attrib.get("font", "")
-            if "name=" in f_attr:
-                raw_fp = f_attr.split("name=", 1)[1].split("&", 1)[0].strip()
-        font_file: Optional[Path] = None
-        if raw_fp:
-            for cand in [Path(raw_fp), scene_dir / raw_fp, scene_dir / Path(raw_fp).name] + (
-                [media_dir / raw_fp, media_dir / Path(raw_fp).name] if media_dir else []
-            ):
-                if cand.is_file():
-                    font_file = cand
-                    break
+        font_file = _resolve_layer_font_file(el, scene_dir, media_dir)
         if font_file is not None:
             try:
                 from PIL import ImageFont
@@ -383,6 +551,10 @@ def audit_scene(
         return est_w, n_lines * px_sz * 1.25
 
     visual_seen_so_far = 0
+    distinct_fonts: Dict[str, str] = {}
+    seq_media_clips: List[Tuple[int, int, str, str, Tuple[Any, ...]]] = []
+    seq_text_entries: List[Tuple[int, str, str, str, Tuple[Any, ...]]] = []
+
     for el in root.iter():
         if el.tag not in layer_tags or el.attrib.get("hidden", "false").lower() == "true":
             continue
@@ -455,6 +627,63 @@ def audit_scene(
                         )
                 except Exception:
                     pass
+
+            # 1b. Non-Latin script typography & real TTF/OTF cmap glyph coverage checks
+            fkey = _normalize_font_family_key(el)
+            if fkey and fkey not in distinct_fonts:
+                distinct_fonts[fkey] = lid
+            if txt_body:
+                has_ar = bool(_RE_ARABIC.search(txt_body))
+                has_he = bool(_RE_HEBREW.search(txt_body))
+                has_cjk = bool(_RE_CJK.search(txt_body))
+                if has_ar:
+                    ls_attr = float(el.attrib.get("_letterSpacing", "0") or 0.0)
+                    ts_ef = _has_effect(el, "absent.textspacing")
+                    ts_nonzero = False
+                    if ts_ef is not None:
+                        lsp = _layer_prop(ts_ef, "letterspacing")
+                        if lsp is not None:
+                            ts_nonzero = any(abs(_eval_channel(lsp, f, 1, [0.0])[0]) > 1e-4 for f in (0.0, 0.5, 1.0))
+                    if abs(ls_attr) > 1e-4 or ts_nonzero:
+                        add_issue(
+                            "error", "ARABIC_TRACKING_BROKEN", lid, lbl, st,
+                            f"<text id={lid}> ('{lbl}') applies non-zero letter spacing to Arabic text, disconnecting joined cursive glyphs.",
+                            "Set letter_spacing=0 (and remove absent.textspacing letterspacing) on Arabic text layers.",
+                        )
+                if (has_ar or has_he or has_cjk) and el.attrib.get("_fontItalic", "false").lower() == "true":
+                    add_issue(
+                        "warn", "FAKE_NONLATIN_ITALIC", lid, lbl, st,
+                        f"<text id={lid}> ('{lbl}') sets _fontItalic=\"true\" on CJK/Arabic/Hebrew script (synthetic oblique distorts strokes).",
+                        "Disable font_italic and use font weight (700) or color contrast for emphasis.",
+                    )
+                resolved_font = _resolve_layer_font_file(el, scene_dir, media_dir)
+                if resolved_font is not None:
+                    cmap_cps = _load_font_cmap_codepoints(resolved_font)
+                    if cmap_cps is not None:
+                        missing_chars: List[str] = []
+                        seen_mc: Set[str] = set()
+                        for ch in txt_body:
+                            if ch in seen_mc or ch.isspace():
+                                continue
+                            cat = unicodedata.category(ch)
+                            if cat.startswith("C"):
+                                continue
+                            if ord(ch) not in cmap_cps:
+                                seen_mc.add(ch)
+                                missing_chars.append(f"'{ch}'(U+{ord(ch):04X})")
+                        if missing_chars:
+                            script_hint = (
+                                "Noto Sans JP / Noto Sans KR / Noto Sans SC"
+                                if has_cjk
+                                else ("IBM Plex Sans Arabic / Readex Pro" if has_ar else ("Rubik / Noto Sans Hebrew" if has_he else "a full-Unicode .ttf"))
+                            )
+                            preview_m = ", ".join(missing_chars[:6]) + (f" (+{len(missing_chars) - 6} more)" if len(missing_chars) > 6 else "")
+                            add_issue(
+                                "error", "MISSING_FONT_GLYPHS", lid, lbl, st,
+                                f"<text id={lid}> ('{lbl}') uses font '{resolved_font.name}' which lacks {len(missing_chars)} glyph(s): {preview_m} (will render as tofu boxes).",
+                                f"Fetch and bundle {script_hint} via `amx fonts --fetch \"...\"`.",
+                            )
+                seq_text_entries.append((st, lid, lbl, txt_body, _layer_motion_fingerprint(el)))
 
         # 2. Check all animated <kf> blocks for easing-on-kf[0] and robotic linear transforms
         tr = el.find("transform")
@@ -536,11 +765,14 @@ def audit_scene(
                     "Add <effect id=\"absent.tiles\"> with zoom=1.0, mirror=true, sizing=2, sampleInset=0.875.",
                 )
 
-        # 4. Heavy stylized effects & blinding exposure checks
+        # 4. Heavy stylized effects, shader soup & blinding exposure checks
+        heavy_count_on_layer = 0
         for ef in el.findall("effect"):
             if ef.attrib.get("hidden", "false").lower() == "true":
                 continue
             eid = ef.attrib.get("id", "")
+            if eid in _HEAVY_STYLIZED_FX or eid in _TRANSIENT_IMPACT_FX_PROPS:
+                heavy_count_on_layer += 1
             if eid in _HEAVY_STYLIZED_FX:
                 # Check if static over long clip or idle at 0.0
                 kfs_in_ef = ef.findall(".//kf")
@@ -550,6 +782,17 @@ def audit_scene(
                         f"Layer {lid} ('{lbl}') keeps heavy/stylized effect '{eid}' static for {dur}ms (risk of over-processed look or 4x slower CPU render).",
                         "Limit intense distortion/chromatic effects to short 3-8 frame transition windows or remove if idle at 0.0.",
                     )
+            if eid in _TRANSIENT_IMPACT_FX_PROPS and dur > 1500:
+                pname, thresh = _TRANSIENT_IMPACT_FX_PROPS[eid]
+                p_el = _layer_prop(ef, pname)
+                if p_el is not None and p_el.findall("kf"):
+                    samples = [abs(_eval_channel(p_el, idx / 8.0, 1, [0.0])[0]) for idx in range(9)]
+                    if sum(1 for v in samples if v > thresh) >= 7:
+                        add_issue(
+                            "warn", "SHADER_SOUP", lid, lbl, st,
+                            f"Layer {lid} ('{lbl}') keeps transition shader '{eid}' ({pname}) active across almost the entire {dur}ms clip instead of pulsing on cuts.",
+                            "Return impact blur/glitch/RGB-split keyframes cleanly to 0.0 outside 3-8 frame cut hits.",
+                        )
             if eid == "absent.exposure":
                 stops_p = _layer_prop(ef, "stops")
                 if stops_p is not None:
@@ -563,6 +806,74 @@ def audit_scene(
                             f"Layer {lid} ('{lbl}') holds high absent.exposure stops (peak {max(vals):.2f}) across {dur}ms.",
                             "Keep rhythmic beat flash stops subtle (+0.25 to +0.8) and return to 0.0 within 100-200ms.",
                         )
+        if heavy_count_on_layer >= 4:
+            add_issue(
+                "warn", "SHADER_SOUP", lid, lbl, st,
+                f"Layer {lid} ('{lbl}') stacks {heavy_count_on_layer} heavy distortion/stylized shaders simultaneously.",
+                "Apply the Subtraction Pass: move look grading to top absent.backdrop CC and keep at most 1-2 focal impact effects per cut.",
+            )
+        if el in layers and el.tag == "shape" and el.attrib.get("fillType") == "media" and 200 <= dur <= 4000 and dur < total_ms * 0.85:
+            seq_media_clips.append((st, dur, lid, lbl, _layer_motion_fingerprint(el)))
+
+    # Scene-wide anti-slop & design discipline checks (font sprawl, metronome cuts, clone reveals)
+    if len(distinct_fonts) >= 4:
+        fam_preview = ", ".join(sorted(distinct_fonts.keys())[:5])
+        add_issue(
+            "warn", "FONT_SPRAWL", None, "scene", 0,
+            f"Scene mixes {len(distinct_fonts)} distinct font families ({fam_preview}), weakening typographic cohesion.",
+            "Cap any project at 2 intentional font families (1 display/headline + 1 lyric/interface family) with 2-3 weight/size roles.",
+        )
+
+    if len(seq_media_clips) >= 5:
+        seq_media_clips.sort(key=lambda x: x[0])
+        durs = [float(x[1]) for x in seq_media_clips]
+        mean_d = sum(durs) / len(durs)
+        stdev_d = statistics.pstdev(durs)
+        if mean_d > 0 and (stdev_d / mean_d) < 0.05:
+            add_issue(
+                "warn", "METRONOME_PACING", None, "scene", seq_media_clips[0][0],
+                f"All {len(seq_media_clips)} media clips use near-identical duration (~{mean_d:.0f}ms, variation <5%), producing mechanical metronome pacing.",
+                "Map cuts to `amx beats` sections/dropsMs: hold calm/vocal shots longer (1.6-3.0s) and cluster faster 250-650ms cuts on drops.",
+            )
+        # Consecutive clone transition motion check
+        run_len = 1
+        for i in range(1, len(seq_media_clips)):
+            fp_prev = seq_media_clips[i - 1][4]
+            fp_cur = seq_media_clips[i][4]
+            if fp_cur and fp_cur == fp_prev:
+                run_len += 1
+                if run_len >= 5:
+                    add_issue(
+                        "warn", "CLONE_TRANSITIONS", seq_media_clips[i][2], seq_media_clips[i][3], seq_media_clips[i][0],
+                        f"{run_len}+ consecutive media clips repeat the exact same transition motion signature.",
+                        "Vary camera/null axes across consecutive cuts (lateral whip, Z-dolly, dutch snap, masked portal, stillness cut).",
+                    )
+                    break
+            else:
+                run_len = 1
+
+    if len(seq_text_entries) >= 5:
+        seq_text_entries.sort(key=lambda x: x[0])
+        dedup_texts: List[Tuple[int, str, str, Tuple[Any, ...]]] = []
+        for st_t, lid_t, lbl_t, body_t, fp_t in seq_text_entries:
+            if dedup_texts and dedup_texts[-1][0] == st_t and dedup_texts[-1][2] == body_t:
+                continue  # skip outline twin layer
+            dedup_texts.append((st_t, lid_t, body_t, fp_t))
+        run_len = 1
+        for i in range(1, len(dedup_texts)):
+            fp_prev = dedup_texts[i - 1][3]
+            fp_cur = dedup_texts[i][3]
+            if fp_cur and fp_cur == fp_prev:
+                run_len += 1
+                if run_len >= 5:
+                    add_issue(
+                        "warn", "CLONE_TEXT_REVEALS", dedup_texts[i][1], "text", dedup_texts[i][0],
+                        f"{run_len}+ consecutive text layers repeat the exact same entry/exit motion pattern.",
+                        "Differentiate reveals by role (masked container wipe, absent.texttransform cascade, hard snare cut-in, or Z-plane pass).",
+                    )
+                    break
+            else:
+                run_len = 1
 
     if uses_3d and not depth_order:
         add_issue(
@@ -609,6 +920,7 @@ def audit_scene(
         cam = active_camera(t_ms)
         active_text_boxes: List[Tuple[str, str, Tuple[float, float, float, float]]] = []
         active_3d_planes: List[Tuple[str, str, float, Tuple[float, float, float, float]]] = []
+        active_roundrects: List[Tuple[str, str, float, Tuple[float, float, float, float]]] = []
 
         for l in layers:
             if l.tag not in ("shape", "text"):
@@ -690,6 +1002,12 @@ def audit_scene(
                 ew = abs(hw * wsx * proj_s)
                 eh = abs(hh * wsy * proj_s)
                 bbox = (proj_x - ew, proj_y - eh, proj_x + ew, proj_y + eh)
+                if l.attrib.get("s") == ".roundrect":
+                    cr_p = _layer_prop(l, "cornerRadius")
+                    if cr_p is not None:
+                        cr_v = _eval_channel(cr_p, nt, 1, [0.0])[0] * min(abs(wsx), abs(wsy)) * proj_s
+                        if cr_v > 4.0:
+                            active_roundrects.append((lid, lbl, cr_v, bbox))
             else:
                 # <text>: AM points -> px = size * 3 unless textMetrics="pixel"
                 raw_sz = float(l.attrib.get("size", "18.0"))
@@ -795,6 +1113,26 @@ def audit_scene(
                             "Separate their Z depths by at least 2-10 units (e.g. z=0 and z=-5).",
                             bbox=(ix0, iy0, ix1, iy1),
                         )
+
+        # Nested concentric corner-radius check on .roundrect cards (r_inner should match max(0, r_outer - padding))
+        if len(active_roundrects) >= 2:
+            for i in range(len(active_roundrects)):
+                id_o, lb_o, cr_o, bo = active_roundrects[i]
+                for j in range(len(active_roundrects)):
+                    if i == j:
+                        continue
+                    id_in, lb_in, cr_in, bi = active_roundrects[j]
+                    pads = (bi[0] - bo[0], bo[2] - bi[2], bi[1] - bo[1], bo[3] - bi[3])
+                    if all(4.0 <= p <= 90.0 for p in pads) and (max(pads) - min(pads)) <= 18.0:
+                        avg_pad = sum(pads) / 4.0
+                        exp_cr = max(0.0, cr_o - avg_pad)
+                        if abs(cr_in - exp_cr) > max(8.0, cr_o * 0.35):
+                            add_issue(
+                                "warn", "NON_CONCENTRIC_RADIUS", id_in, lb_in, int(t_ms),
+                                f"Nested .roundrect {id_in} ('{lb_in}', cornerRadius={cr_in:.0f}) inside {id_o} ('{lb_o}', cornerRadius={cr_o:.0f}, padding~{avg_pad:.0f}px) looks crooked.",
+                                f"Set inner corner_radius to r_outer - padding (~{round(exp_cr):.0f}px) for concentric corners.",
+                                bbox=bi,
+                            )
 
     # Lifecycle-aware visibility & double-offset evaluation (never false-alarms on slide-in/slide-out animations)
     for lid, st_info in layer_vis_stats.items():
