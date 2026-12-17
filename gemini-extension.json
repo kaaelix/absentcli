@@ -1,7 +1,7 @@
 {
   "name": "absentcli",
-  "version": "0.3.0",
-  "description": "Headless AbsentMotion & Alight Motion XML CLI (63 commands) and 63-tool MCP server.",
+  "version": "0.4.0",
+  "description": "Headless AbsentMotion, Alight Motion & Keyflow (.kf) CLI (65 commands) and 65-tool MCP server.",
   "contextFileName": "rules/AGENTS.md",
   "mcpServers": {
     "amx": {

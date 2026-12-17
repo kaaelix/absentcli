@@ -57,7 +57,7 @@ cd absentcli
 
 ## Usage
 
-Run `amx --help` for all 63 commands, or `amx <command> --help` for flags.
+Run `amx --help` for all 65 commands, or `amx <command> --help` for flags.
 
 ```bash
 amx create ./proj --res tiktok --fps 60 --dur 12 --media-dir ./clips --audio track.wav
@@ -70,6 +70,8 @@ amx sheet ./proj/scene.xml --from 0 --to 4 --fps 6 -o strip.png --media-dir ./pr
 amx render ./proj/scene.xml -o out.mp4 --media-dir ./proj/assets --workers 2
 amx pack-project ./proj/scene.xml -o proj.amproj --media-dir ./proj/assets
 amx export-am ./proj/scene.xml -o official.xml --amproj official.amproj --media-dir ./proj/assets
+amx import-kf ./project.kf -o ./kf_scene.xml --amproj ./kf_official_am.amproj --target alightmotion
+amx export-kf ./proj/scene.xml -o ./proj_keyflow.kf --media-dir ./proj/assets
 ```
 
 Optional dependencies (`cutout`, `transcribe`, `face`, `inpaint`) are installed on demand with `amx setup --ai <name>` or `amx --auto-install <cmd>`.
@@ -78,7 +80,7 @@ Render cache is stored in `~/.cache/amx/render_cache/` (`amx cache status | clea
 
 ## MCP Server
 
-`amx mcp` exposes 63 tools over stdio:
+`amx mcp` exposes 65 tools over stdio:
 
 ```json
 {

@@ -105,8 +105,14 @@ def effect_json_to_runtime_xml(
     return (f"<effect {' '.join(attrs)}>" + "".join(children) + "</effect>").replace("\n", "&#10;")
 
 
+_EFFECTS_CACHE: Dict[str, Dict[str, Dict[str, Any]]] = {}
+
+
 def load_all_effects(upstream: Optional[Path] = None) -> Dict[str, Dict[str, Any]]:
     up = upstream or find_upstream_dir()
+    cache_key = str(up.resolve())
+    if cache_key in _EFFECTS_CACHE:
+        return _EFFECTS_CACHE[cache_key]
     eff_dir = up / "shared" / "assets" / "effects"
     if not eff_dir.is_dir():
         raise FileNotFoundError(
@@ -124,6 +130,7 @@ def load_all_effects(upstream: Optional[Path] = None) -> Dict[str, Dict[str, Any
         if not isinstance(data, dict) or "params" not in data:
             continue
         out[jf.stem] = data
+    _EFFECTS_CACHE[cache_key] = out
     return out
 
 

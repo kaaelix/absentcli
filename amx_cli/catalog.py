@@ -34,6 +34,11 @@ KEYFLOW_PRESETS: Dict[str, List[float]] = {
     "3d-pullback": [0.22, 1.0, 0.36, 1.0],
     "3d-flip-snap": [0.77, 0.0, 0.18, 1.0],
     "3d-heavy-settle": [0.16, 1.0, 0.30, 1.0],
+    # --- Keyflow Android Human 3D Typography & Overshoot Curves (4) ---
+    "kf-overshoot": [0.0, 0.0, 0.0, 1.40],
+    "kf-snap-pop": [0.0, 0.0, 0.0, 1.71],
+    "kf-whip": [0.40, 0.0, 0.60, 1.0],
+    "kf-card-flip": [0.50, 0.0, 0.50, 1.0],
     # --- Complete Easings.net Standard Library (24) ---
     "ease-in-sine": [0.12, 0.0, 0.39, 0.0],
     "ease-out-sine": [0.61, 1.0, 0.88, 1.0],
@@ -97,7 +102,7 @@ def resolve_keyflow_preset(name: str) -> Optional[str]:
 
 
 def keyflow_group_of(name: str) -> str:
-    if name.startswith("3d-"):
+    if name.startswith(("3d-", "kf-")):
         return "3d"
     if name.startswith("ease-"):
         return "easings"

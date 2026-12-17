@@ -51,6 +51,7 @@ from .audio_mixer import extract_xml_audio_tracks, mix_xml_audio
 from .auditor import apply_guides_to_file, audit_scene
 from .creative_tools import SFX_STYLES, VECTOR_GEN_KINDS, generate_vector_svg, sync_scene_sfx
 from .decompiler import decompile_xml, resolve_xml_sources, validate_xml
+from .keyflow_compat import export_kf_project, import_kf_project
 from .deps import AI_PROFILES, check_environment, run_setup
 from .editing_tools import (
     apply_audio_fx,
@@ -2702,6 +2703,56 @@ def cmd_vector_gen(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_import_kf(args: argparse.Namespace) -> int:
+    in_kf = Path(args.input)
+    out_xml = Path(args.out) if args.out else in_kf.with_suffix(".xml")
+    res = import_kf_project(
+        kf_path=in_kf,
+        out_xml=out_xml,
+        media_dir=Path(args.media_dir) if args.media_dir else None,
+        amproj_out=Path(args.amproj) if args.amproj else None,
+        target=str(args.target),
+        drop_unsupported=bool(args.drop_unsupported),
+        bloom=bool(args.bloom),
+        bloom_intensity=float(args.bloom_intensity),
+    )
+    if args.json:
+        print(json.dumps(res, indent=2))
+    else:
+        print(
+            f"Imported Keyflow .kf '{res['title']}' ({res['width']}x{res['height']} @{res['fps']}fps, "
+            f"{res['layersImported']} layers, {res['effectsMapped']} fx, {res['split3dTextLayers']} 3D char glyphs) -> {res['outputXml']}"
+        )
+        print(f"  Assets dir: {res['assetsDir']} ({res['extractedMediaCount']} media, {res['extractedFontsCount']} fonts)")
+        if res.get("package"):
+            print(f"  Packaged ({res['target']}): {res['package'].get('amproj') or res['package'].get('output')}")
+        if res.get("unmappedEffects"):
+            print(f"  Unmapped specIds: {', '.join(res['unmappedEffects'])}")
+    return 0
+
+
+def cmd_export_kf(args: argparse.Namespace) -> int:
+    in_src = Path(args.scene)
+    out_kf = Path(args.out) if args.out else in_kf_default(in_src)
+    res = export_kf_project(
+        scene_or_pkg=in_src,
+        out_kf=out_kf,
+        media_dir=Path(args.media_dir) if args.media_dir else None,
+    )
+    if args.json:
+        print(json.dumps(res, indent=2))
+    else:
+        print(
+            f"Exported Keyflow .kf '{res['title']}' ({res['width']}x{res['height']} @{res['fps']}fps, "
+            f"{res['layersExported']} layers, {len(res['bundledMedia'])} media, {len(res['bundledFonts'])} fonts) -> {res['outputKf']}"
+        )
+    return 0
+
+
+def in_kf_default(src: Path) -> Path:
+    return src.with_suffix(".kf")
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="amx", description="Headless CLI and MCP Server for AbsentMotion XML Rendering.")
     ap.add_argument("--version", action="version", version=f"amx {__version__}")
@@ -3502,6 +3553,25 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--margin-pct", type=float, default=0.07)
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_vector_gen)
+
+    p = sub.add_parser("import-kf", help="Import a Keyflow Android (.kf) project into AbsentMotion .xml (and optional AbsentMotion or Official Alight Motion .amproj)")
+    p.add_argument("input", help="Input Keyflow .kf ZIP file")
+    p.add_argument("-o", "--out", default=None, help="Output .xml path (defaults to <input>.xml)")
+    p.add_argument("--media-dir", default=None, help="Directory to extract bundled fonts/ and media/ into")
+    p.add_argument("--amproj", default=None, help="Optional portable .amproj ZIP output path")
+    p.add_argument("--target", choices=["absentmotion", "alightmotion"], default="absentmotion", help="Target dialect: absentmotion (default) or alightmotion (Official Alight Motion com.alightcreative.*)")
+    p.add_argument("--drop-unsupported", action="store_true", help="Drop any residual non-mappable effects when target=alightmotion")
+    p.add_argument("--bloom", action="store_true", help="Add top-level Optical Deep Glow adjustment layer (matches post-glow 3D typography renders & Official AM deepglow2)")
+    p.add_argument("--bloom-intensity", type=float, default=1.0, help="Optical Deep Glow intensity multiplier when --bloom is set (default 1.0)")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_import_kf)
+
+    p = sub.add_parser("export-kf", help="Export an AbsentMotion or Official Alight Motion (.xml / .amproj) project into a Keyflow Android (.kf) archive")
+    p.add_argument("scene", help="Input .xml or .amproj project")
+    p.add_argument("-o", "--out", default=None, help="Output .kf path (defaults to <scene>.kf)")
+    p.add_argument("--media-dir", default=None, help="Optional directory containing referenced media & fonts")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_export_kf)
 
     return ap
 

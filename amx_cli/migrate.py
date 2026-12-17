@@ -309,6 +309,104 @@ def _invert_scalar(raw: str, prule: Dict[str, Any]) -> str:
     return f"{v:.6f}"
 
 
+# Official Alight Motion fallback lowering for AbsentMotion-only effects so `export-am` / `pack-project --target alightmotion`
+# preserves visual intent with valid `com.alightcreative.effects.*` shaders instead of leaving broken `absent.*` IDs.
+_AM_FALLBACK_LOWERING: Dict[str, Tuple[str, Dict[str, str], Dict[str, str]]] = {
+    # absent_short_key -> (target_am_supported_absent_key, param_renames, extra_defaults)
+    "blur": ("gaussianblur", {"strength": "strength"}, {}),
+    "tile": ("tiles", {"scale": "zoom", "zoom": "zoom", "mirror": "mirror", "offset": "offset", "angle": "angle"}, {}),
+    "ripple": ("circularripple", {"strength": "strength", "frequency": "frequency", "radius": "radius", "phase": "phase"}, {}),
+    "lightsweep": ("glowscan", {"position": "position", "intensity": "intensity"}, {"width": "0.220000", "softness": "0.150000", "fill": "1.000000"}),
+    "liquidglass": ("glass", {"blur": "blur", "refraction": "refraction", "angle": "angle", "highlight": "highlight", "color": "color", "tint": "tint"}, {}),
+    "huesaturation": ("hueshift", {"hue": "hue"}, {}),
+    "levels": ("exposure", {"gamma": "gamma"}, {"stops": "0.150000"}),
+    "warmglow": ("softglow", {"intensity": "brightness", "brightness": "brightness", "radius": "diffusion"}, {"color": "#ffffa858"}),
+    "particles": ("starfield", {}, {}),
+    "emboss": ("smoothbevel", {"angle": "angle", "strength": "intensity"}, {"blur": "16.000000"}),
+    "bumpmap": ("bumpmap2", {}, {}),
+    "filmgrain": ("noise", {"amount": "amount", "strength": "amount"}, {"mono": "true"}),
+    "static": ("noise", {"amount": "amount", "strength": "amount"}, {"mono": "true"}),
+    "retrodither": ("posterize", {}, {}),
+    "scanlines": ("stripes", {}, {"count": "90.000000", "width": "0.500000", "angle": "90.000000", "color": "#ff000000"}),
+    "shutterblur": ("motionblur", {"strength": "tune", "tune": "tune"}, {"tune": "1.000000", "position": "true", "scale": "true", "rotation": "true"}),
+    "smear": ("directionalblur", {"length": "blurLength", "angle": "angle"}, {}),
+    "crop": ("wipe", {"top": "start", "left": "start", "feather": "feather"}, {}),
+    "duotone": ("colorize", {}, {"amount": "0.650000"}),
+    "sepia": ("colorize", {}, {"hue": "34.000000", "amount": "0.450000"}),
+    "tint": ("colorize", {"amount": "amount"}, {}),
+    "glitch": ("randomdisplace", {"strength": "magnitude", "amount": "magnitude"}, {"magnitude": "28.000000"}),
+    "datamosh": ("randomdisplace", {}, {"magnitude": "36.000000"}),
+    "pixelsort": ("directionalblur", {}, {"blurLength": "32.000000"}),
+    "pixeltiles": ("pixelate", {}, {}),
+    "bitwisecorruption": ("randomdisplace", {}, {"magnitude": "30.000000"}),
+    "spritecorruption": ("randomdisplace", {}, {"magnitude": "24.000000"}),
+    "codedisintegration": ("blockdissolve", {}, {}),
+    "vaporize": ("dissolve", {}, {}),
+    "noisedisplace": ("turbulentdisplace", {"strength": "strength"}, {}),
+    "brokenglass": ("glass", {}, {"refraction": "45.000000"}),
+    "fracture3d": ("glass", {}, {"refraction": "35.000000"}),
+    "scatter3d": ("starfield", {}, {}),
+    "beatshake": ("autoshake", {"magnitude": "magnitude", "frequency": "frequency"}, {}),
+    "beatglow": ("softglow", {"intensity": "brightness"}, {}),
+    "beatflash": ("exposure", {"intensity": "stops"}, {}),
+    "beatblur": ("gaussianblur", {"strength": "strength"}, {}),
+    "beatrgbsplit": ("rgbsplit", {"strength": "strength"}, {}),
+    "beatpulse": ("pulsesize", {}, {}),
+    "beatzoom": ("pulsesize", {}, {}),
+    "beatrotate": ("swing", {}, {}),
+    "beatglitch": ("randomdisplace", {}, {"magnitude": "25.000000"}),
+    "textshake": ("textrandomizer", {}, {}),
+    "textblips": ("textprogress", {}, {}),
+}
+
+
+def _lower_effect_for_official_am(el: ET.Element, eff: ET.Element, short: str) -> Optional[str]:
+    """Rewrite an AbsentMotion-only `<effect>` in-place to an Official AM-supported `absent.*` key when a clean lowering exists."""
+    spec = _AM_FALLBACK_LOWERING.get(short)
+    if not spec:
+        return None
+    target_short, param_map, extra_defaults = spec
+
+    # Special composite case: `huesaturation` -> keep `hueshift` on `eff` AND append `saturationvibrance` if `saturation` is present
+    if short == "huesaturation":
+        sat_prop = next((p for p in eff.findall("property") if p.attrib.get("name") == "saturation"), None)
+        if sat_prop is not None:
+            sv_eff = ET.Element("effect", {"id": "absent.saturationvibrance"})
+            sv_prop = ET.SubElement(sv_eff, "property", {"name": "saturation", "type": "float"})
+            if "value" in sat_prop.attrib:
+                try:
+                    sv_prop.attrib["value"] = f"{max(-1.0, min(2.0, float(sat_prop.attrib['value']) - 1.0)):.6f}"
+                except ValueError:
+                    sv_prop.attrib["value"] = "0.000000"
+            for kf in sat_prop.findall("kf"):
+                nkf = dict(kf.attrib)
+                if "v" in nkf:
+                    try:
+                        nkf["v"] = f"{max(-1.0, min(2.0, float(nkf['v']) - 1.0)):.6f}"
+                    except ValueError:
+                        pass
+                ET.SubElement(sv_prop, "kf", nkf)
+            ET.SubElement(sv_eff, "property", {"name": "vibrance", "type": "float", "value": "0.000000"})
+            idx_pos = list(el).index(eff)
+            el.insert(idx_pos + 1, sv_eff)
+
+    eff.attrib["id"] = f"absent.{target_short}"
+    kept_names = set()
+    for prop in list(eff.findall("property")):
+        pname = prop.attrib.get("name", "")
+        if pname in param_map:
+            new_name = param_map[pname]
+            prop.attrib["name"] = new_name
+            kept_names.add(new_name)
+        else:
+            eff.remove(prop)
+    for dname, dval in extra_defaults.items():
+        if dname not in kept_names:
+            ptype = "color" if dval.startswith("#") else ("switch" if dval in ("true", "false") else "float")
+            ET.SubElement(eff, "property", {"name": dname, "type": ptype, "value": dval})
+    return target_short
+
+
 def export_to_alight_motion_tree(
     root: ET.Element,
     upstream: Optional[Path] = None,
@@ -322,6 +420,7 @@ def export_to_alight_motion_tree(
     rev_map = _build_reverse_foreign_map(rules)
 
     converted = 0
+    lowered: List[str] = []
     dropped: List[str] = []
     absent_only: List[str] = []
     props_normalized = 0
@@ -354,6 +453,16 @@ def export_to_alight_motion_tree(
             if t in _AM_PROP_TYPE_MAP and _AM_PROP_TYPE_MAP[t] != t:
                 el.attrib["type"] = _AM_PROP_TYPE_MAP[t]
                 props_normalized += 1
+
+        # Pre-pass: lower AbsentMotion-only effects into Official AM-compatible `absent.*` effects when possible
+        for eff in list(el.findall("effect")):
+            eid0 = eff.attrib.get("id", "").strip()
+            if eid0.startswith("absent."):
+                sh0 = eid0[len("absent."):]
+                if sh0 not in rev_map:
+                    low_target = _lower_effect_for_official_am(el, eff, sh0)
+                    if low_target and low_target in rev_map:
+                        lowered.append(f"{eid0}->absent.{low_target}")
 
         # Translate child <effect id="absent.*"> elements
         for eff in list(el.findall("effect")):
@@ -406,6 +515,7 @@ def export_to_alight_motion_tree(
     return {
         "effectsConverted": converted,
         "propertiesNormalized": props_normalized,
+        "loweredForOfficialAm": sorted(set(lowered)),
         "absentOnlyEffects": sorted(set(absent_only)),
         "droppedEffects": sorted(set(dropped)),
     }

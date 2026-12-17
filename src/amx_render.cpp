@@ -19,6 +19,13 @@
 #ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
+#define AMX_POPEN _popen
+#define AMX_POPEN_READ "rb"
+#define AMX_PCLOSE _pclose
+#else
+#define AMX_POPEN popen
+#define AMX_POPEN_READ "r"
+#define AMX_PCLOSE pclose
 #endif
 
 #include "effects.h"
@@ -1098,20 +1105,59 @@ public:
     }
 
 private:
+    sk_sp<SkImage> decodeVideoFileAtMs(const fs::path& vidPath, double localMs) {
+        int frameIdx = std::max(0, static_cast<int>(std::floor(localMs / 1000.0 * fSceneFps)));
+        std::string key = vidPath.string() + "@" + std::to_string(frameIdx);
+        if (auto vit = fVideoCache.find(key); vit != fVideoCache.end()) return vit->second;
+
+        auto runFfmpeg = [&](double sec) -> sk_sp<SkImage> {
+            char secBuf[64];
+            std::snprintf(secBuf, sizeof(secBuf), "%.4f", std::max(0.0, sec));
+            std::string pStr = vidPath.string();
+#ifdef _WIN32
+            std::string quoted = "\"" + pStr + "\"";
+#else
+            std::string quoted = "'";
+            for (char c : pStr) {
+                if (c == '\'') quoted += "'\\''";
+                else quoted += c;
+            }
+            quoted += "'";
+#endif
+            std::string cmd = std::string("ffmpeg -nostdin -v error -ss ") + secBuf +
+                              " -i " + quoted +
+                              " -frames:v 1 -f image2pipe -vcodec png -compression_level 1 -";
+            FILE* pipe = AMX_POPEN(cmd.c_str(), AMX_POPEN_READ);
+            if (!pipe) return nullptr;
+            std::vector<uint8_t> buf;
+            buf.reserve(262144);
+            uint8_t chunk[16384];
+            size_t n = 0;
+            while ((n = std::fread(chunk, 1, sizeof(chunk), pipe)) > 0) {
+                buf.insert(buf.end(), chunk, chunk + n);
+            }
+            AMX_PCLOSE(pipe);
+            if (buf.empty()) return nullptr;
+            return DecodeRasterBytes(buf.data(), buf.size());
+        };
+
+        double seekSec = static_cast<double>(frameIdx) / fSceneFps;
+        sk_sp<SkImage> img = runFfmpeg(seekSec);
+        if (!img && seekSec > 0.05) {
+            // Clamp fallback if timestamp slightly exceeds end of stream
+            img = runFfmpeg(std::max(0.0, seekSec - 0.1));
+            if (!img) img = runFfmpeg(0.0);
+        }
+        if (fVideoCache.size() >= 48) fVideoCache.clear();
+        fVideoCache[key] = img;
+        return img;
+    }
+
     sk_sp<SkImage> resolveVideoFrame(const std::string& cleaned, int64_t layerId, int pastSteps) {
         std::string base = BaseNameOf(cleaned);
         auto dot = base.find_last_of('.');
         std::string stem = dot == std::string::npos ? base : base.substr(0, dot);
-
-        fs::path frameDir;
-        std::error_code ec;
-        if (!fMediaDir.empty() && fs::is_directory(fs::path(fMediaDir) / (stem + "_frames"), ec)) {
-            frameDir = fs::path(fMediaDir) / (stem + "_frames");
-        } else if (!fSceneDir.empty() && fs::is_directory(fs::path(fSceneDir) / (stem + "_frames"), ec)) {
-            frameDir = fs::path(fSceneDir) / (stem + "_frames");
-        } else {
-            return nullptr;
-        }
+        std::string ext = dot == std::string::npos ? "" : ToLowerAscii(base.substr(dot));
 
         double localMs = fCurrentTimeMs;
         auto sit = fLayerTimings.find(layerId);
@@ -1132,21 +1178,43 @@ private:
                 localMs = std::min(localMs, static_cast<double>(vt.outTimeMs));
             }
         }
-
-        int idx = std::max(1, static_cast<int>(std::floor(localMs / 1000.0 * fSceneFps)) + 1 - pastSteps);
-        char buf[64];
-        std::snprintf(buf, sizeof(buf), "frame_%06d.png", idx);
-        fs::path fp = frameDir / buf;
-        if (!fs::is_regular_file(fp, ec)) {
-            fp = frameDir / "frame_000001.png";
-            if (!fs::is_regular_file(fp, ec)) return nullptr;
+        if (pastSteps > 0) {
+            localMs = std::max(0.0, localMs - static_cast<double>(pastSteps) * (1000.0 / fSceneFps));
         }
-        std::string key = fp.string();
-        if (auto vit = fVideoCache.find(key); vit != fVideoCache.end()) return vit->second;
-        if (auto img = DecodeRasterFile(fp)) {
-            if (fVideoCache.size() >= 24) fVideoCache.clear();
-            fVideoCache[key] = img;
-            return img;
+
+        fs::path frameDir;
+        std::error_code ec;
+        if (!fMediaDir.empty() && fs::is_directory(fs::path(fMediaDir) / (stem + "_frames"), ec)) {
+            frameDir = fs::path(fMediaDir) / (stem + "_frames");
+        } else if (!fSceneDir.empty() && fs::is_directory(fs::path(fSceneDir) / (stem + "_frames"), ec)) {
+            frameDir = fs::path(fSceneDir) / (stem + "_frames");
+        }
+
+        if (!frameDir.empty()) {
+            int idx = std::max(1, static_cast<int>(std::floor(localMs / 1000.0 * fSceneFps)) + 1);
+            char buf[64];
+            std::snprintf(buf, sizeof(buf), "frame_%06d.png", idx);
+            fs::path fp = frameDir / buf;
+            if (!fs::is_regular_file(fp, ec)) {
+                fp = frameDir / "frame_000001.png";
+                if (!fs::is_regular_file(fp, ec)) return nullptr;
+            }
+            std::string key = fp.string();
+            if (auto vit = fVideoCache.find(key); vit != fVideoCache.end()) return vit->second;
+            if (auto img = DecodeRasterFile(fp)) {
+                if (fVideoCache.size() >= 48) fVideoCache.clear();
+                fVideoCache[key] = img;
+                return img;
+            }
+            return nullptr;
+        }
+
+        // Direct on-demand FFmpeg frame decode when <stem>_frames/ has not been pre-extracted
+        if (ext == ".mp4" || ext == ".mov" || ext == ".mkv" || ext == ".webm" || ext == ".avi" || ext == ".m4v") {
+            fs::path vidPath = ResolveAssetPath(cleaned, fMediaDir, fSceneDir);
+            if (!vidPath.empty()) {
+                return decodeVideoFileAtMs(vidPath, localMs);
+            }
         }
         return nullptr;
     }

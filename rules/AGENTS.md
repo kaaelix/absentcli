@@ -5,7 +5,7 @@ description: Mandatory absentcli (amx) tool routing and safety rules for AbsentM
 
 # absentcli (`amx`) Mandatory Tool Routing Rules
 
-Whenever creating, reading, editing, auditing, packaging, or rendering AbsentMotion or Alight Motion `.xml` / `.amproj` projects, route every operation through `amx` CLI or `amx_*` MCP tools.
+Whenever creating, reading, editing, auditing, packaging, or rendering AbsentMotion, Alight Motion, or Keyflow (`.xml` / `.amproj` / `.kf`) projects, route every operation through `amx` CLI or `amx_*` MCP tools.
 
 | Task | Required Tool (Never use raw XML or Python `ElementTree`) |
 | :--- | :--- |
@@ -14,10 +14,10 @@ Whenever creating, reading, editing, auditing, packaging, or rendering AbsentMot
 | Small 1-3 property tweaks | `amx layer <action> <scene.xml>` (or MCP `amx_layer_ops`) |
 | Read, filter, or search large `.xml` scenes | `amx view <scene.xml> --tree` / `--at` / `--from` `--to` / `--find` (or MCP `amx_view_xml`) |
 | Verify batch action JSON keys or effect parameter names | `amx batch --list-actions`, `amx batch --schema <action>`, `amx effects --info <effect_id>` |
-| Analyze reference video or `.amproj` / `.xml` timing & curves | `amx decompile <source>`, `amx beats <audio>`, `amx palette <image>` |
+| Analyze reference video or `.amproj` / `.xml` / `.kf` timing & curves | `amx decompile <source>`, `amx beats <audio>`, `amx palette <image>` |
 | Generate waveform / editorial SVGs or sync transition SFX | `amx vector-gen -o out.svg`, `amx sfx-sync <scene.xml>` (or batch `auto-sfx`) |
 | Full-timeline geometry, anti-slop, TTF glyph, kinematics & pixel QA | `amx validate` -> `amx audit <scene.xml> --visual -o qa.png` -> `amx still` / `amx sheet` / `amx compare` |
-| Render video/audio or package `.amproj` / Alight Motion Official | `amx render`, `amx pack-project`, `amx export-am` |
+| Render video/audio or package `.amproj` / Alight Motion Official / Keyflow `.kf` | `amx render`, `amx pack-project`, `amx export-am`, `amx import-kf`, `amx export-kf` |
 
 ## Hard Guardrails
 

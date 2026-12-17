@@ -2,15 +2,15 @@
 name: absentcli
 description: >-
   Complete operational manual for absentcli, the headless AbsentMotion (C++20 + Skia)
-  motion graphics CLI and 63-tool MCP server. Use whenever creating, editing,
-  migrating, decompiling, validating, packaging (.amproj), or rendering
-  AbsentMotion/Alight Motion XML scenes, writing Keyflow curves, building
-  camera/null rigs, or applying AbsentMotion effects.
+  motion graphics CLI and 65-tool MCP server. Use whenever creating, editing,
+  migrating, decompiling, validating, packaging (.amproj / .kf), or rendering
+  AbsentMotion, Alight Motion, or Keyflow (.kf) scenes, writing Keyflow curves,
+  building camera/null rigs, or applying AbsentMotion effects.
 ---
 
 # `absentcli` Technical Manual
 
-`absentcli` wraps AbsentMotion's C++20 + Skia rendering engine (`amx_render`) with 63 CLI commands and 63 MCP tools. Every render runs natively headless without a browser.
+`absentcli` wraps AbsentMotion's C++20 + Skia rendering engine (`amx_render`) with 65 CLI commands and 65 MCP tools. Every render runs natively headless without a browser.
 
 Read the specialized reference files before writing complex XML or choosing parameters:
 
@@ -24,7 +24,7 @@ Read the specialized reference files before writing complex XML or choosing para
 - [Pro Editor Patterns and Study Recipes](./references/pro-edit-patterns.md)
 - [3D Scenes, Cameras, Lights, Models, and 3D Effects](./references/3d-camera-and-models.md)
 - [XML Schema, Layers, Styles, Shapes, and Audio](./references/xml-schema-and-layers.md)
-- [Complete CLI (63 Commands) and MCP (63 Tools) Reference](./references/cli-and-mcp-reference.md)
+- [Complete CLI (65 Commands) and MCP (65 Tools) Reference](./references/cli-and-mcp-reference.md)
 - [Study Example XML 1: Velocity Edit + 3-Layer CC + Exclude Shutter](./examples/velocity_edit_study.xml)
 - [Study Example XML 2: Chained 3D Camera + Multi-Null Z-Dolly + Kinetic Typography](./examples/camera3d_kinetic_study.xml)
 
@@ -111,7 +111,7 @@ You must follow these constraints on every scene:
 
 Full specification lives in [keyflow-and-motion.md](./references/keyflow-and-motion.md). Follow three rules for smooth cuts:
 
-1. **Mirror curves across every cut.** If Clip A exits with `cubicBezier x1 y1 x2 y2`, Clip B enters with `cubicBezier (1-x2) (1-y2) (1-x1) (1-y1)`. Use any of the 48 built-in 2D/3D/Easings.net presets (`amx keyflow --group velocity|3d|easings`) or invent custom curves (including overshoot `y < 0` / `y > 1`) with `amx keyflow --mirror x1 y1 x2 y2`.
+1. **Mirror curves across every cut.** If Clip A exits with `cubicBezier x1 y1 x2 y2`, Clip B enters with `cubicBezier (1-x2) (1-y2) (1-x1) (1-y1)`. Use any of the 52 built-in 2D/3D/Keyflow/Easings.net presets (`amx keyflow --group velocity|3d|easings`, including human overshoot curves `kf-overshoot`, `kf-snap-pop`, `kf-whip`, `kf-card-flip`) or invent custom curves (including overshoot `y < 0` / `y > 1`) with `amx keyflow --mirror x1 y1 x2 y2`.
 2. **Place `e="..."` on the destination keyframe (`kf[i+1]`).** AbsentMotion's `scene.cpp` evaluates `Ease(b.easing, ...)` for the segment from `kf[i]` to `kf[i+1]`. An `e="..."` attribute on `kf[0]` is ignored during `[t0, t1]`.
 3. **Decouple motion with `<nullobj>` rigs.** Put global sway on a root Null, beat transitions on child Nulls, and framing on media layers (`amx rig --type velocity|camera3d`).
 
@@ -146,10 +146,14 @@ amx layer add-audio-fx ./my_project/scene.xml -o ./my_project/scene.xml --id 900
 
 # Bulk declarative build from scratch (50-200+ layers, validated, 1 atomic write, zero raw XML)
 amx batch ./my_project/scene.xml ops.json --init --validate --media-dir ./my_project/assets
-# Test ops safely without writing disk, or inspect exact JSON keys for any of the 42 batch actions
+# Test ops safely without writing disk, or inspect exact JSON keys for any of the 43 batch actions
 amx batch ./my_project/scene.xml ops.json --dry-run --validate
 amx batch --list-actions
-amx batch --schema add-rig
+amx batch --schema add-3d-text
+
+# Import or export Keyflow Android (.kf) projects (Beta) while maintaining AbsentMotion & Official Alight Motion compatibility
+amx import-kf ./edit.kf -o ./my_project/scene.xml --media-dir ./my_project/assets --amproj ./official_am.amproj --target alightmotion
+amx export-kf ./my_project/scene.xml -o ./my_project/edit.kf --media-dir ./my_project/assets
 
 # Generate audio-driven waveform or editorial vector SVGs and sync restrained transition SFX
 amx vector-gen -o ./my_project/assets/wave.svg --kind waveform --audio ./track.wav --bars 48

@@ -47,6 +47,7 @@ from .auditor import audit_scene
 from .cli import cmd_compare, cmd_render, cmd_sheet, cmd_still
 from .creative_tools import SFX_STYLES, VECTOR_GEN_KINDS, generate_vector_svg, sync_scene_sfx
 from .decompiler import decompile_xml, resolve_xml_sources, validate_xml
+from .keyflow_compat import export_kf_project, import_kf_project
 from .deps import check_environment, run_setup
 from .editing_tools import (
     apply_audio_fx,
@@ -1253,6 +1254,37 @@ TOOLS: List[Dict[str, Any]] = [
             "required": ["out"],
         },
     },
+    {
+        "name": "amx_import_kf",
+        "description": "Import a Keyflow Android (.kf) project archive into AbsentMotion .xml (with full 3D camera/null rigs, 3D per-character text animators, alpha track mattes, adjustment layers, and 150+ mapped effects), plus optional packaging into AbsentMotion or Official Alight Motion .amproj.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "input": {"type": "string", "description": "Path to input Keyflow .kf file"},
+                "out": {"type": "string", "description": "Output .xml scene path"},
+                "media_dir": {"type": "string", "description": "Optional directory to extract bundled media and fonts"},
+                "amproj": {"type": "string", "description": "Optional output .amproj ZIP path"},
+                "target": {"type": "string", "enum": ["absentmotion", "alightmotion"], "default": "absentmotion"},
+                "drop_unsupported": {"type": "boolean", "default": False},
+                "bloom": {"type": "boolean", "default": False, "description": "Add top-level Optical Deep Glow adjustment layer (compatible with AbsentMotion & Official AM deepglow2)"},
+                "bloom_intensity": {"type": "number", "default": 1.0},
+            },
+            "required": ["input"],
+        },
+    },
+    {
+        "name": "amx_export_kf",
+        "description": "Export an AbsentMotion or Official Alight Motion (.xml or .amproj) project into a portable Keyflow Android (.kf) archive with bundled fonts, media, 3D transforms, and bezier curves.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "scene": {"type": "string", "description": "Input .xml or .amproj path"},
+                "out": {"type": "string", "description": "Output .kf archive path"},
+                "media_dir": {"type": "string", "description": "Optional directory containing referenced media and fonts"},
+            },
+            "required": ["scene"],
+        },
+    },
 ]
 
 
@@ -2082,6 +2114,27 @@ def _call_tool(name: str, args: Dict[str, Any]) -> Any:
             margin_pct=float(args.get("margin_pct", 0.07)),
         )
         return {k: v for k, v in res_v.items() if k != "svg"}
+    if name == "amx_import_kf":
+        in_p = Path(args["input"])
+        out_p = Path(args["out"]) if args.get("out") else in_p.with_suffix(".xml")
+        return import_kf_project(
+            kf_path=in_p,
+            out_xml=out_p,
+            media_dir=Path(args["media_dir"]) if args.get("media_dir") else None,
+            amproj_out=Path(args["amproj"]) if args.get("amproj") else None,
+            target=str(args.get("target", "absentmotion")),
+            drop_unsupported=bool(args.get("drop_unsupported", False)),
+            bloom=bool(args.get("bloom", False)),
+            bloom_intensity=float(args.get("bloom_intensity", 1.0)),
+        )
+    if name == "amx_export_kf":
+        in_s = Path(args["scene"])
+        out_k = Path(args["out"]) if args.get("out") else in_s.with_suffix(".kf")
+        return export_kf_project(
+            scene_or_pkg=in_s,
+            out_kf=out_k,
+            media_dir=Path(args["media_dir"]) if args.get("media_dir") else None,
+        )
     raise ValueError(f"Unknown tool: {name}")
 
 

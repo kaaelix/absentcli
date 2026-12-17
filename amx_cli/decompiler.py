@@ -61,6 +61,14 @@ def resolve_xml_sources(source: str, work_dir: Path, save_xml_dir: Optional[Path
         download_public_am_share(source, zpath)
         src_path = zpath
 
+    if src_path.suffix.lower() == ".kf" and zipfile.is_zipfile(src_path):
+        from .keyflow_compat import import_kf_project
+        dest_dir = save_xml_dir or work_dir
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        out_xml = dest_dir / f"{src_path.stem}.xml"
+        import_kf_project(src_path, out_xml, media_dir=dest_dir / f"{src_path.stem}_assets")
+        return [out_xml]
+
     if src_path.suffix.lower() in (".zip", ".amproj", ".absproj"):
         dest_dir = save_xml_dir or work_dir
         dest_dir.mkdir(parents=True, exist_ok=True)

@@ -3294,6 +3294,33 @@ BATCH_ACTION_SCHEMAS: Dict[str, Dict[str, Any]] = {
         "optional": [],
         "example": {"action": "delete", "id": "$temp"},
     },
+    "add-3d-text": {
+        "desc": "Create Keyflow-style 3D per-character staggered glossy typography (parent <nullobj> + 3D character <text> layers, 100% compatible with AbsentMotion, Official Alight Motion, and Keyflow .kf).",
+        "required": ["text"],
+        "optional": [
+            "start_ms", "end_ms", "parent_id", "font_path", "font_size", "color", "gradient",
+            "delay_ms", "anim_dur_ms", "from_rot_x", "from_rot_y", "from_rot_z",
+            "from_x", "from_y", "from_z", "from_scale", "from_opacity", "ease",
+            "glossy_bevel", "motion_blur", "x", "y", "z", "rot_x", "rot_y", "rotation", "scale", "save_as",
+        ],
+        "example": {
+            "action": "add-3d-text",
+            "text": "JEALOUSY",
+            "start_ms": 0,
+            "end_ms": 2500,
+            "font_size": 96,
+            "delay_ms": 45,
+            "from_rot_x": 60,
+            "from_rot_y": 55,
+            "from_y": 50,
+            "from_scale": 0.6,
+            "from_opacity": 0.0,
+            "ease": "kf-overshoot",
+            "glossy_bevel": True,
+            "motion_blur": True,
+            "save_as": "hero_word",
+        },
+    },
 }
 
 
@@ -3872,6 +3899,192 @@ def apply_batch_ops(
                 )
             elif act == "delete":
                 r = delete_layer(scene_path, out_path, int(op["id"]))
+            elif act == "add-3d-text":
+                from .keyflow_compat import _build_effect_element, _measure_glyph_offsets
+
+                root_el = tree_mem.getroot()
+                root_el.attrib["depthOrder"] = "true"
+                w_sc = float(root_el.attrib.get("width", 1920))
+                h_sc = float(root_el.attrib.get("height", 1080))
+                tot_sc = int(float(root_el.attrib.get("totalTime", 5000)))
+                st_ms = max(0, int(op.get("start_ms", 0)))
+                et_ms = max(st_ms + 1, int(op.get("end_ms", tot_sc)))
+                dur_ms = max(1.0, float(et_ms - st_ms))
+                txt_s = str(op.get("text", "TITLE"))
+                pid_val = int(op["parent_id"]) if op.get("parent_id") is not None else None
+                used = _all_ids(root_el)
+                word_id = _next_id(used)
+                used.add(word_id)
+
+                wn_attr: Dict[str, str] = {
+                    "id": str(word_id),
+                    "label": str(op.get("label") or f"3D Word: {txt_s[:24]}"),
+                    "startTime": str(st_ms),
+                    "endTime": str(et_ms),
+                }
+                if pid_val is not None:
+                    wn_attr["parent"] = str(pid_val)
+                wn_el = ET.SubElement(root_el, "nullobj", wn_attr)
+                wn_tr = ET.SubElement(wn_el, "transform")
+                def_cx = 0.0 if pid_val is not None else w_sc * 0.5
+                def_cy = 0.0 if pid_val is not None else h_sc * 0.5
+                ET.SubElement(wn_tr, "location", {"value": f"{float(op.get('x', def_cx)):.2f},{float(op.get('y', def_cy)):.2f},{float(op.get('z', 0.0)):.2f}"})
+                _apply_inline_transform(
+                    wn_el,
+                    {
+                        k: op[k]
+                        for k in ("x", "y", "z", "scale", "rotation", "opacity", "pivot", "tilt", "rotX", "rotY")
+                        if k in op
+                    },
+                    w_sc,
+                    h_sc,
+                    pid_val,
+                )
+                if op.get("rot_x") is not None or op.get("rot_y") is not None:
+                    _apply_inline_transform(
+                        wn_el,
+                        {"rotX": float(op.get("rot_x", 0.0)), "rotY": float(op.get("rot_y", 0.0))},
+                        w_sc,
+                        h_sc,
+                        pid_val,
+                    )
+
+                am_fsize = float(op.get("font_size", 72.0))
+                px_fsize = am_fsize * 3.0
+                fpath_raw = str(op["font_path"]) if op.get("font_path") else None
+                fpath_obj = Path(fpath_raw) if fpath_raw else None
+                if fpath_obj and not fpath_obj.is_file() and media_dir and (media_dir / fpath_obj.name).is_file():
+                    fpath_obj = media_dir / fpath_obj.name
+
+                delay_ms = float(op.get("delay_ms", 45.0))
+                anim_dur = float(op.get("anim_dur_ms", 650.0))
+                f_rx = float(op.get("from_rot_x", 60.0))
+                f_ry = float(op.get("from_rot_y", 55.0))
+                f_rz = float(op.get("from_rot_z", 0.0))
+                f_px = float(op.get("from_x", 0.0))
+                f_py = float(op.get("from_y", 48.0))
+                f_pz = float(op.get("from_z", 0.0))
+                f_sc = float(op.get("from_scale", 0.65))
+                f_op = max(0.0, min(1.0, float(op.get("from_opacity", 0.0))))
+                from .catalog import resolve_keyflow_preset
+                ease_raw_s = str(op.get("ease", "kf-overshoot")).strip()
+                pkey = resolve_keyflow_preset(ease_raw_s)
+                if pkey and pkey in KEYFLOW_PRESETS:
+                    ease_str = _bezier_expr(KEYFLOW_PRESETS[pkey])
+                else:
+                    ease_str = _resolve_easing_value(ease_raw_s, 0.25) or "cubicBezier 0.0000 0.0000 0.0000 1.4000"
+                glossy = bool(op.get("glossy_bevel", True))
+                mblur = bool(op.get("motion_blur", True))
+                fill_col = _norm_argb(str(op.get("color", "#ffffffff")))
+
+                glyphs = _measure_glyph_offsets(txt_s, fpath_obj, px_fsize, tracking_px=float(op.get("letter_spacing", 0.0)))
+                char_ids: List[int] = []
+                vis_i = 0
+                for ch, cx_off, ch_w in glyphs:
+                    if ch == " ":
+                        continue
+                    cid = _next_id(used)
+                    used.add(cid)
+                    char_ids.append(cid)
+                    t0_n = max(0.0, min(0.96, (vis_i * delay_ms) / dur_ms))
+                    t1_n = max(t0_n + 0.02, min(1.0, (vis_i * delay_ms + anim_dur) / dur_ms))
+                    vis_i += 1
+
+                    c_attr: Dict[str, str] = {
+                        "id": str(cid),
+                        "parent": str(word_id),
+                        "label": f"ch:{ch}",
+                        "startTime": str(st_ms),
+                        "endTime": str(et_ms),
+                        "threeD": "true",
+                        "fillType": "color",
+                        "size": f"{am_fsize:.2f}",
+                        "align": "center",
+                        "wrapWidth": str(max(256, int(ch_w * 4))),
+                    }
+                    if fpath_raw:
+                        c_attr["font"] = f"imported?name={Path(fpath_raw).name}"
+                        c_attr["_fontPath"] = str(fpath_obj) if fpath_obj else fpath_raw
+                    ch_el = ET.SubElement(root_el, "text", c_attr)
+                    ctr = ET.SubElement(ch_el, "transform")
+
+                    loc_el = ET.SubElement(ctr, "location")
+                    s_loc = f"{cx_off + f_px:.2f},{f_py:.2f},{f_pz:.2f}"
+                    e_loc = f"{cx_off:.2f},0.00,0.00"
+                    if t0_n > 0.001:
+                        ET.SubElement(loc_el, "kf", {"t": "0.000000", "v": s_loc})
+                    ET.SubElement(loc_el, "kf", {"t": f"{t0_n:.6f}", "v": s_loc})
+                    ET.SubElement(loc_el, "kf", {"t": f"{t1_n:.6f}", "v": e_loc, "e": ease_str})
+
+                    if abs(f_sc - 1.0) > 1e-3:
+                        sc_el = ET.SubElement(ctr, "scale")
+                        s_v = f"{f_sc:.4f},{f_sc:.4f}"
+                        if t0_n > 0.001:
+                            ET.SubElement(sc_el, "kf", {"t": "0.000000", "v": s_v})
+                        ET.SubElement(sc_el, "kf", {"t": f"{t0_n:.6f}", "v": s_v})
+                        ET.SubElement(sc_el, "kf", {"t": f"{t1_n:.6f}", "v": "1.0000,1.0000", "e": ease_str})
+
+                    if abs(f_rz) > 1e-3:
+                        rz_el = ET.SubElement(ctr, "rotation")
+                        if t0_n > 0.001:
+                            ET.SubElement(rz_el, "kf", {"t": "0.000000", "v": f"{f_rz:.2f}"})
+                        ET.SubElement(rz_el, "kf", {"t": f"{t0_n:.6f}", "v": f"{f_rz:.2f}"})
+                        ET.SubElement(rz_el, "kf", {"t": f"{t1_n:.6f}", "v": "0.00", "e": ease_str})
+
+                    if abs(f_rx) > 1e-3 or abs(f_ry) > 1e-3:
+                        tl_el = ET.SubElement(ctr, "tilt")
+                        tl_v = f"{f_rx:.2f},{f_ry:.2f}"
+                        if t0_n > 0.001:
+                            ET.SubElement(tl_el, "kf", {"t": "0.000000", "v": tl_v})
+                        ET.SubElement(tl_el, "kf", {"t": f"{t0_n:.6f}", "v": tl_v})
+                        ET.SubElement(tl_el, "kf", {"t": f"{t1_n:.6f}", "v": "0.00,0.00", "e": ease_str})
+
+                    if abs(f_op - 1.0) > 1e-3:
+                        op_el = ET.SubElement(ctr, "opacity")
+                        if t0_n > 0.001:
+                            ET.SubElement(op_el, "kf", {"t": "0.000000", "v": f"{f_op:.4f}"})
+                        ET.SubElement(op_el, "kf", {"t": f"{t0_n:.6f}", "v": f"{f_op:.4f}"})
+                        ET.SubElement(op_el, "kf", {"t": f"{t1_n:.6f}", "v": "1.0000", "e": ease_str})
+
+                    ET.SubElement(ch_el, "fillColor", {"value": fill_col})
+                    if isinstance(op.get("gradient"), dict):
+                        _apply_layer_styles(ch_el, {"gradient": op["gradient"]})
+                    ET.SubElement(ch_el, "content").text = ch
+
+                    if glossy:
+                        bv = _build_effect_element("smoothbevel", {
+                            "style": "0.000000",
+                            "blur": "18.000000",
+                            "depth": "1.050000",
+                            "intensity": "0.720000",
+                            "angle": "135.000000",
+                            "highlight": "#ffffffff",
+                            "shadow": "#55000000",
+                        })
+                        if bv is not None:
+                            ch_el.append(bv)
+                    if bool(op.get("deep_glow", False)):
+                        dg = _build_effect_element("deepglow", {
+                            "style": "1.000000",
+                            "blur": "76.000000",
+                            "exposure": "-0.550000",
+                            "falloff": "0.600000",
+                            "threshold": "0.180000",
+                            "knee": "0.350000",
+                            "opacity": "0.820000",
+                        })
+                        if dg is not None:
+                            ch_el.append(dg)
+                    if mblur:
+                        mb = _build_effect_element("motionblur", {"tune": "1.800000", "position": "true", "scale": "true", "rotation": "true"})
+                        if mb is not None:
+                            ch_el.append(mb)
+
+                if save_as:
+                    saved_vars[f"{save_as}.null"] = word_id
+                    for ci, ch_id in enumerate(char_ids):
+                        saved_vars[f"{save_as}.c{ci}"] = ch_id
+                r = {"action": "add-3d-text", "id": word_id, "charIds": char_ids, "charCount": len(char_ids), "output": str(out_path)}
             elif act == "auto-sfx":
                 from .creative_tools import sync_sfx_on_root
 
