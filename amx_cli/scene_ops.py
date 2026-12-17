@@ -557,98 +557,6 @@ def set_keyframe_loop(
     return {"action": "loop", "layerId": layer_id, "prop": prop, "mode": mode, "pauseMs": pause_ms, "output": str(out_path)}
 
 
-MOTION_PRESETS = (
-    "zoom-in", "zoom-out", "pop-in", "fade-in", "fade-out",
-    "slide-left", "slide-right", "slide-up", "slide-down",
-    "spin-in", "spin-out", "whip-left", "whip-right",
-)
-
-
-def apply_motion_preset(
-    scene_path: Path,
-    out_path: Path,
-    layer_id: int,
-    preset: str,
-    dur_frac: float = 0.35,
-    keyflow: str = "silk",
-) -> Dict[str, Any]:
-    """Inject a Keyflow-curved motion animation preset directly onto a layer's `<transform>`."""
-    p = preset.lower()
-    if p not in MOTION_PRESETS:
-        raise ValueError(f"Unknown motion preset '{preset}'. Available: {', '.join(MOTION_PRESETS)}")
-
-    tree = _load_tree(scene_path)
-    root = tree.getroot()
-    _, layer, _ = _find_layer(root, layer_id)
-    if layer is None:
-        raise ValueError(f"Layer id={layer_id} not found.")
-
-    w = float(root.attrib.get("width", 1080))
-    h = float(root.attrib.get("height", 1080))
-    kf = compute_keyflow_mirror(*KEYFLOW_PRESETS.get(keyflow.lower(), KEYFLOW_PRESETS["silk"]))
-    arrive_e = _bezier_expr(kf["arrive"])
-    depart_e = _bezier_expr(kf["depart"])
-    df = max(0.1, min(0.9, float(dur_frac)))
-
-    tr = layer.find("transform")
-    if tr is None:
-        tr = ET.SubElement(layer, "transform")
-
-    # Read current anchor location
-    loc_el = tr.find("location")
-    cx, cy, cz = w / 2.0, h / 2.0, 0.0
-    if loc_el is not None and "value" in loc_el.attrib:
-        v = _parse_vec(loc_el.attrib["value"])
-        if v and len(v) >= 2:
-            cx, cy = v[0], v[1]
-            cz = v[2] if len(v) > 2 else 0.0
-
-    def set_chan(tag: str, keys: List[Tuple[float, str, Optional[str]]]) -> None:
-        old = tr.find(tag)
-        if old is not None:
-            tr.remove(old)
-        ch = ET.SubElement(tr, tag)
-        for t, v, ease in keys:
-            attr = {"t": f"{t:.6f}", "v": v}
-            if ease:
-                attr["e"] = ease
-            ET.SubElement(ch, "kf", attr)
-
-    if p == "zoom-in":
-        set_chan("scale", [(0.0, "1.45,1.45", None), (df, "1.0,1.0", arrive_e), (1.0, "1.0,1.0", None)])
-    elif p == "zoom-out":
-        set_chan("scale", [(0.0, "1.0,1.0", None), (1.0 - df, "1.0,1.0", None), (1.0, "1.45,1.45", depart_e)])
-    elif p == "pop-in":
-        pop_e = _bezier_expr(compute_keyflow_mirror(*KEYFLOW_PRESETS["elastic"])["arrive"])
-        set_chan("scale", [(0.0, "0.62,0.62", None), (df, "1.0,1.0", pop_e), (1.0, "1.0,1.0", None)])
-        set_chan("opacity", [(0.0, "0.0", None), (df * 0.6, "1.0", arrive_e), (1.0, "1.0", None)])
-    elif p == "fade-in":
-        set_chan("opacity", [(0.0, "0.0", None), (df, "1.0", arrive_e), (1.0, "1.0", None)])
-    elif p == "fade-out":
-        set_chan("opacity", [(0.0, "1.0", None), (1.0 - df, "1.0", None), (1.0, "0.0", depart_e)])
-    elif p == "slide-left":
-        set_chan("location", [(0.0, f"{cx + w*0.65:.1f},{cy:.1f},{cz:.1f}", None), (df, f"{cx:.1f},{cy:.1f},{cz:.1f}", arrive_e), (1.0, f"{cx:.1f},{cy:.1f},{cz:.1f}", None)])
-    elif p == "slide-right":
-        set_chan("location", [(0.0, f"{cx - w*0.65:.1f},{cy:.1f},{cz:.1f}", None), (df, f"{cx:.1f},{cy:.1f},{cz:.1f}", arrive_e), (1.0, f"{cx:.1f},{cy:.1f},{cz:.1f}", None)])
-    elif p == "slide-up":
-        set_chan("location", [(0.0, f"{cx:.1f},{cy + h*0.55:.1f},{cz:.1f}", None), (df, f"{cx:.1f},{cy:.1f},{cz:.1f}", arrive_e), (1.0, f"{cx:.1f},{cy:.1f},{cz:.1f}", None)])
-    elif p == "slide-down":
-        set_chan("location", [(0.0, f"{cx:.1f},{cy - h*0.55:.1f},{cz:.1f}", None), (df, f"{cx:.1f},{cy:.1f},{cz:.1f}", arrive_e), (1.0, f"{cx:.1f},{cy:.1f},{cz:.1f}", None)])
-    elif p == "spin-in":
-        set_chan("rotation", [(0.0, "-90.0", None), (df, "0.0", arrive_e), (1.0, "0.0", None)])
-    elif p == "spin-out":
-        set_chan("rotation", [(0.0, "0.0", None), (1.0 - df, "0.0", None), (1.0, "90.0", depart_e)])
-    elif p == "whip-left":
-        wh = compute_keyflow_mirror(*KEYFLOW_PRESETS["whip"])
-        set_chan("location", [(0.0, f"{cx + w:.1f},{cy:.1f},{cz:.1f}", None), (0.45, f"{cx:.1f},{cy:.1f},{cz:.1f}", _bezier_expr(wh["arrive"])), (1.0, f"{cx - w:.1f},{cy:.1f},{cz:.1f}", _bezier_expr(wh["depart"]))])
-    elif p == "whip-right":
-        wh = compute_keyflow_mirror(*KEYFLOW_PRESETS["whip"])
-        set_chan("location", [(0.0, f"{cx - w:.1f},{cy:.1f},{cz:.1f}", None), (0.45, f"{cx:.1f},{cy:.1f},{cz:.1f}", _bezier_expr(wh["arrive"])), (1.0, f"{cx + w:.1f},{cy:.1f},{cz:.1f}", _bezier_expr(wh["depart"]))])
-
-    _write_xml(tree, out_path)
-    return {"action": "motion", "layerId": layer_id, "preset": p, "keyflow": keyflow, "output": str(out_path)}
-
-
 # ---------------------------------------------------------------------------
 # 4. Extended Layer Menu Ops (Flip, Fit/Fill/Stretch, Crop, Trim, Copy-Style, Reorder, Flags, Delete, Reset)
 # ---------------------------------------------------------------------------
@@ -2235,16 +2143,10 @@ def _add_captions_bulk(scene_path: Path, out_path: Path, op: Dict[str, Any]) -> 
     def_z = float(op.get("z", 0.0))
     def_3d = bool(op.get("three_d", False))
     def_parent = op.get("parent_id")
-    def_motion = op.get("motion")
-    def_kf = str(op.get("keyflow", "silk"))
-    def_dur_frac = float(op.get("dur_frac", 0.35))
     def_outline_color = op.get("outline_color")
     def_outline_width = float(op.get("outline_width", 8.0))
     def_bg_color = op.get("bg_color")
     def_effects = list(op.get("effects") or [])
-    kf_info = compute_keyflow_mirror(*KEYFLOW_PRESETS.get(def_kf.lower(), KEYFLOW_PRESETS["silk"]))
-    arrive_e = _bezier_expr(kf_info["arrive"])
-    depart_e = _bezier_expr(kf_info["depart"])
 
     created_ids: List[int] = []
     for idx, item in enumerate(items):
@@ -2328,50 +2230,8 @@ def _add_captions_bulk(scene_path: Path, out_path: Path, op: Dict[str, Any]) -> 
             tr = ET.SubElement(t_el, "transform")
             ET.SubElement(tr, "location", {"value": f"{lx:.2f},{ly:.2f},{lz:.2f}"})
 
-            # Apply optional motion preset with destination-keyframe easing
-            mp = (item.get("motion", def_motion) or "").strip().lower()
-            df = max(0.1, min(0.9, float(item.get("dur_frac", def_dur_frac))))
-            if mp:
-                item_kf_name = str(item.get("keyflow", def_kf)).lower()
-                ikf = compute_keyflow_mirror(*KEYFLOW_PRESETS.get(item_kf_name, KEYFLOW_PRESETS["silk"]))
-                arr = _bezier_expr(ikf["arrive"])
-                dep = _bezier_expr(ikf["depart"])
-
-                def _kfs(tag: str, pts: List[Tuple[float, str, Optional[str]]]) -> None:
-                    old = tr.find(tag)
-                    if old is not None:
-                        tr.remove(old)
-                    ch = ET.SubElement(tr, tag)
-                    for kt, kv, ke in pts:
-                        ka = {"t": f"{kt:.6f}", "v": kv}
-                        if ke:
-                            ka["e"] = ke
-                        ET.SubElement(ch, "kf", ka)
-
-                if mp == "pop-in":
-                    pop_e = _bezier_expr(compute_keyflow_mirror(*KEYFLOW_PRESETS["elastic"])["arrive"])
-                    _kfs("scale", [(0.0, "0.68,0.68", None), (df, "1.0,1.0", pop_e), (1.0, "1.0,1.0", None)])
-                    _kfs("opacity", [(0.0, "0.0", None), (df * 0.5, "1.0", arr), (1.0, "1.0", None)])
-                elif mp == "zoom-in":
-                    _kfs("scale", [(0.0, "1.42,1.42", None), (df, "1.0,1.0", arr), (1.0, "1.0,1.0", None)])
-                elif mp == "zoom-out":
-                    _kfs("scale", [(0.0, "1.0,1.0", None), (1.0 - df, "1.0,1.0", None), (1.0, "1.42,1.42", dep)])
-                elif mp == "slide-up":
-                    _kfs("location", [(0.0, f"{lx:.1f},{ly + h*0.18:.1f},{lz:.1f}", None), (df, f"{lx:.1f},{ly:.1f},{lz:.1f}", arr), (1.0, f"{lx:.1f},{ly:.1f},{lz:.1f}", None)])
-                elif mp == "slide-down":
-                    _kfs("location", [(0.0, f"{lx:.1f},{ly - h*0.18:.1f},{lz:.1f}", None), (df, f"{lx:.1f},{ly:.1f},{lz:.1f}", arr), (1.0, f"{lx:.1f},{ly:.1f},{lz:.1f}", None)])
-                elif mp == "slide-left":
-                    _kfs("location", [(0.0, f"{lx + w*0.25:.1f},{ly:.1f},{lz:.1f}", None), (df, f"{lx:.1f},{ly:.1f},{lz:.1f}", arr), (1.0, f"{lx:.1f},{ly:.1f},{lz:.1f}", None)])
-                elif mp == "slide-right":
-                    _kfs("location", [(0.0, f"{lx - w*0.25:.1f},{ly:.1f},{lz:.1f}", None), (df, f"{lx:.1f},{ly:.1f},{lz:.1f}", arr), (1.0, f"{lx:.1f},{ly:.1f},{lz:.1f}", None)])
-                elif mp == "fade-in":
-                    _kfs("opacity", [(0.0, "0.0", None), (df, "1.0", arr), (1.0, "1.0", None)])
-                elif mp == "whip-left":
-                    wh = compute_keyflow_mirror(*KEYFLOW_PRESETS["whip"])
-                    _kfs("location", [(0.0, f"{lx + w*0.7:.1f},{ly:.1f},{lz:.1f}", None), (0.45, f"{lx:.1f},{ly:.1f},{lz:.1f}", _bezier_expr(wh["arrive"])), (1.0, f"{lx - w*0.7:.1f},{ly:.1f},{lz:.1f}", _bezier_expr(wh["depart"]))])
-                elif mp == "whip-right":
-                    wh = compute_keyflow_mirror(*KEYFLOW_PRESETS["whip"])
-                    _kfs("location", [(0.0, f"{lx - w*0.7:.1f},{ly:.1f},{lz:.1f}", None), (0.45, f"{lx:.1f},{ly:.1f},{lz:.1f}", _bezier_expr(wh["arrive"])), (1.0, f"{lx + w*0.7:.1f},{ly:.1f},{lz:.1f}", _bezier_expr(wh["depart"]))])
+            if item.get("motion") or op.get("motion"):
+                raise ValueError("Built-in caption 'motion' presets were removed; animate caption layers explicitly via set-kfs, dual-phase, or absent.texttransform.")
 
             # Attach validated effects (shared + per-item)
             for ef_spec in def_effects + list(item.get("effects") or []):
@@ -3085,16 +2945,16 @@ BATCH_ACTION_SCHEMAS: Dict[str, Dict[str, Any]] = {
         "example": {"action": "add-morph", "shape_a": "circle", "shape_b": "star", "knots": 16, "radius": 220, "color": "#facc15", "pingpong": True, "save_as": "morph"},
     },
     "add-captions": {
-        "desc": "Bulk-create kinetic typography/lyric layers with optional 2-layer crisp outline, motion presets, and validated effects.",
+        "desc": "Bulk-create typography/lyric layers in one XML pass (with optional 2-layer outline and validated effects).",
         "required": ["items | lyrics_file"],
-        "optional": ["parent_id", "group_id", "font", "font_size", "color", "align", "wrap_width", "x", "y", "z", "three_d", "motion", "keyflow", "dur_frac", "outline_color", "outline_width", "bg_color", "effects", "save_as"],
-        "example": {"action": "add-captions", "font": "assets/Bold.ttf", "font_size": 24, "motion": "pop-in", "items": [{"start_ms": 0, "end_ms": 1000, "text": "LINE ONE"}]},
+        "optional": ["parent_id", "group_id", "font", "font_size", "color", "align", "wrap_width", "x", "y", "z", "three_d", "outline_color", "outline_width", "bg_color", "effects", "save_as"],
+        "example": {"action": "add-captions", "font": "assets/Bold.ttf", "font_size": 24, "align": "left", "x": 120, "items": [{"start_ms": 0, "end_ms": 1000, "text": "LINE ONE"}]},
     },
     "add-rig": {
-        "desc": "Insert a Multi-Null 3D Camera Rig ('camera3d') or 2-Level Velocity Null Rig ('velocity'); supports choreography archetypes (orbit_thirds, whip_relay, editorial_drift, dutch_pendulum) and exposes dotted sub-IDs ($rig.cam, $rig.root, $rig.last, $vel.beat0).",
-        "required": [],
-        "optional": ["rig_type", "choreography", "move", "sequence", "waypoints", "dur", "fov", "camera_z", "preset", "shake_mode", "with_focus_blur", "rack_focus", "focus_blur", "fog", "focus_strength", "focus_dof", "focus_distance", "fog_color", "fog_near", "fog_far", "beats_ms", "base_id", "save_as"],
-        "example": {"action": "add-rig", "rig_type": "camera3d", "choreography": "orbit_thirds", "beats_ms": [0, 1800, 3400, 5200], "fog": {"color": "#0b0d18", "near_z": 1200, "far_z": 4200}, "save_as": "rig"},
+        "desc": "Insert a custom Multi-Null 3D Camera Rig ('camera3d') from explicit waypoints [[t, x, y, z, roll, pitch?, yaw?, fov?], ...]; exposes dotted sub-IDs ($rig.cam, $rig.root, $rig.last).",
+        "required": ["waypoints"],
+        "optional": ["rig_type", "dur", "fov", "camera_z", "preset", "shake_mode", "with_focus_blur", "rack_focus", "focus_blur", "fog", "focus_strength", "focus_dof", "focus_distance", "fog_color", "fog_near", "fog_far", "base_id", "save_as"],
+        "example": {"action": "add-rig", "rig_type": "camera3d", "waypoints": [[0.0, -120, 20, -40, -2.5, 1.5, -5.0, 44.0], [1.0, 110, -25, -240, 2.0, -1.5, 4.5, 42.0]], "fog": {"color": "#0b0d18", "near_z": 1200, "far_z": 4200}, "save_as": "rig"},
     },
     "style": {
         "desc": "Apply visual styles (corner_radius, gradient, path-stroke, border/borders, shadow) or camera blocks (fog, focus_blur, fov) to an existing layer.",
@@ -3246,12 +3106,6 @@ BATCH_ACTION_SCHEMAS: Dict[str, Dict[str, Any]] = {
         "optional": ["prop", "mode", "pause"],
         "example": {"action": "loop", "id": "$pulse", "prop": "scale", "mode": "pingpong"},
     },
-    "motion": {
-        "desc": "Apply a built-in Keyflow motion preset (pop-in, zoom-in, zoom-out, slide-up/down/left/right, fade-in, whip-left/right).",
-        "required": ["id", "preset"],
-        "optional": ["dur_frac", "keyflow"],
-        "example": {"action": "motion", "id": "$title", "preset": "slide-up", "keyflow": "silk"},
-    },
     "flip": {
         "desc": "Mirror a layer horizontally ('h') or vertically ('v').",
         "required": ["id"],
@@ -3369,15 +3223,10 @@ def apply_batch_ops(
     global _BATCH_TREE_CTX
     import tempfile
     from .motion_gen import (
-        CAMERA_CHOREOGRAPHIES,
-        CAMERA_MOVE_PRESETS,
         build_camera3d_rig,
-        build_camera_choreography_waypoints,
-        build_camera_sequence_waypoints,
         build_dual_phase_xml,
         build_shape_morph_xml,
         build_speedramp_xml,
-        build_velocity_rig,
     )
 
     if not isinstance(ops, list) or not ops:
@@ -3789,22 +3638,12 @@ def apply_batch_ops(
                     root.attrib["depthOrder"] = "true"
                     cam_z = float(op.get("camera_z", -1250.0))
                     rack = [float(x) for x in op["rack_focus"]] if op.get("rack_focus") else None
-                    if op.get("choreography"):
-                        ch_key = str(op["choreography"]).strip().lower().replace("-", "_")
-                        b_ms = [float(b) for b in op["beats_ms"]] if op.get("beats_ms") else None
-                        wps = build_camera_choreography_waypoints(ch_key, beats_ms=b_ms, dur_sec=dur_s)
-                        if ch_key == "editorial_drift" and not rack:
-                            rack = [abs(cam_z) - 260.0, abs(cam_z), abs(cam_z) + 280.0]
-                    elif op.get("sequence"):
-                        seq = op["sequence"] if isinstance(op["sequence"], list) else [m.strip() for m in str(op["sequence"]).split(",")]
-                        wps = build_camera_sequence_waypoints(seq)
-                    elif op.get("move"):
-                        wps = list(CAMERA_MOVE_PRESETS[str(op["move"]).lower()])
-                        if str(op["move"]).lower() == "rack-focus" and not rack:
-                            rack = [abs(cam_z) - 320.0, abs(cam_z), abs(cam_z) + 340.0]
-                    else:
-                        raw_wps = op.get("waypoints") or [[0, 0, 0, 0, 0], [1, 0, 0, -400, 0]]
-                        wps = [tuple(float(v) for v in wp) for wp in raw_wps]
+                    if op.get("choreography") or op.get("sequence") or op.get("move"):
+                        raise ValueError("Camera presets ('choreography', 'sequence', 'move') were removed; pass explicit 'waypoints' [[t, x, y, z, roll, ...], ...].")
+                    raw_wps = op.get("waypoints")
+                    if not raw_wps or len(raw_wps) < 2:
+                        raise ValueError("add-rig (camera3d) requires explicit 'waypoints' with at least 2 poses [[t, x, y, z, roll, ...], ...].")
+                    wps = [tuple(float(v) for v in wp) for wp in raw_wps]
                     fb_opt = op.get("focus_blur")
                     if fb_opt is None and any(op.get(k) is not None for k in ("focus_strength", "focus_dof", "focus_distance")):
                         fb_opt = {}
@@ -3827,17 +3666,17 @@ def apply_batch_ops(
                             fog_opt.setdefault("near_z", op.get("fog_near", op.get("fog_near_z")))
                         if op.get("fog_far") is not None or op.get("fog_far_z") is not None:
                             fog_opt.setdefault("far_z", op.get("fog_far", op.get("fog_far_z")))
+                    smode = str(op.get("shake_mode", "none"))
                     rig = build_camera3d_rig(
                         wps, dur_sec=dur_s, width=w, height=h, fov=float(op.get("fov", 45.0)),
                         camera_z=cam_z, preset=str(op.get("preset", "smooth")),
-                        with_shake_null=str(op.get("shake_mode", "subtle")) != "none",
-                        with_focus_blur=bool(op.get("with_focus_blur", True)),
-                        base_id=base_id, shake_mode=str(op.get("shake_mode", "subtle")), rack_focus=rack,
+                        with_shake_null=smode != "none",
+                        with_focus_blur=bool(op.get("with_focus_blur", False)),
+                        base_id=base_id, shake_mode=smode, rack_focus=rack,
                         focus_blur=fb_opt, fog=fog_opt,
                     )
                 else:
-                    beats = [float(b) for b in (op.get("beats_ms") or [0, 500, 1000, 1500])]
-                    rig = build_velocity_rig(beats, dur_sec=dur_s, width=w, height=h, preset=str(op.get("preset", "smooth")), base_id=base_id)
+                    raise ValueError(f"Unsupported rig_type '{rtype}'. Velocity presets were removed; author custom <nullobj> rigs explicitly with keyframes.")
                 frag = ET.fromstring(f"<_wrap>{rig['xml']}</_wrap>")
                 for ch in list(frag):
                     root.append(ch)
@@ -3845,19 +3684,12 @@ def apply_batch_ops(
                 # Expose dotted sub-IDs when save_as is provided
                 if save_as:
                     pfx = str(save_as)
-                    if rtype == "camera3d":
-                        saved_vars[f"{pfx}.cam"] = int(rig["cameraId"])
-                        saved_vars[f"{pfx}.root"] = int(rig["rootNullId"])
-                        saved_vars[f"{pfx}.last"] = int(rig["lastNullId"])
-                        saved_vars[f"{pfx}.null"] = int(rig["lastNullId"])
-                        for m_i, mid in enumerate(rig.get("moveNullIds") or []):
-                            saved_vars[f"{pfx}.move{m_i}"] = int(mid)
-                    else:
-                        saved_vars[f"{pfx}.master"] = int(rig["masterNullId"])
-                        saved_vars[f"{pfx}.root"] = int(rig["masterNullId"])
-                        saved_vars[f"{pfx}.null"] = int(rig["masterNullId"])
-                        for b_i, bid in enumerate(rig.get("beatNullIds") or []):
-                            saved_vars[f"{pfx}.beat{b_i}"] = int(bid)
+                    saved_vars[f"{pfx}.cam"] = int(rig["cameraId"])
+                    saved_vars[f"{pfx}.root"] = int(rig["rootNullId"])
+                    saved_vars[f"{pfx}.last"] = int(rig["lastNullId"])
+                    saved_vars[f"{pfx}.null"] = int(rig["lastNullId"])
+                    for m_i, mid in enumerate(rig.get("moveNullIds") or []):
+                        saved_vars[f"{pfx}.move{m_i}"] = int(mid)
             elif act == "group":
                 ids = [int(x) for x in (op.get("layer_ids") or op.get("ids") or [])]
                 r = group_layers(scene_path, out_path, ids, mode=str(op.get("mode", "group")), label=str(op.get("label", "Group")))
@@ -3886,8 +3718,6 @@ def apply_batch_ops(
             elif act == "loop":
                 p_ms = float(op["pause_ms"]) if op.get("pause_ms") is not None else float(op.get("pause", 0.0))
                 r = set_keyframe_loop(scene_path, out_path, int(op["id"]), str(op.get("prop", "scale")), mode=str(op.get("mode", "repeat")), pause_ms=p_ms)
-            elif act == "motion":
-                r = apply_motion_preset(scene_path, out_path, int(op["id"]), str(op["preset"]), dur_frac=float(op.get("dur_frac", 0.35)), keyflow=str(op.get("keyflow", "silk")))
             elif act == "flip":
                 r = flip_layer(scene_path, out_path, int(op["id"]), axis=str(op.get("axis", "h")))
             elif act == "fit":

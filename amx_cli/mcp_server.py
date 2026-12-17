@@ -72,28 +72,21 @@ from .media_tools import (
 )
 from .migrate import export_to_alight_motion, migrate_xml_file
 from .motion_gen import (
-    CAMERA_CHOREOGRAPHIES,
-    CAMERA_MOVE_PRESETS,
     build_camera3d_rig,
-    build_camera_choreography_waypoints,
-    build_camera_sequence_waypoints,
     build_dual_phase_xml,
     build_path_follow_xml,
     build_shape_morph_xml,
     build_speedramp_xml,
-    build_velocity_rig,
 )
 from .render_cache import cache_clear, cache_status
 from .scene_ops import (
     ADD_LAYER_KINDS,
     AUDIO_FX_DEFAULTS,
     CREATE_RES_PRESETS,
-    MOTION_PRESETS,
     apply_batch_ops,
     add_audio_effect_to_layer,
     add_effect_to_layer,
     add_layer,
-    apply_motion_preset,
     auto_orient_to_path,
     copy_effects,
     copy_layer_style,
@@ -453,8 +446,8 @@ TOOLS: List[Dict[str, Any]] = [
                 "dur": {"type": "number", "default": 10.0},
                 "bg": {"type": "string", "default": "#ff141210"},
                 "camera3d": {"type": "boolean", "default": False},
-                "null_rig": {"type": "boolean", "default": True},
-                "empty": {"type": "boolean", "default": False, "description": "Emit an empty <scene> with zero default layers"},
+                "null_rig": {"type": "boolean", "default": False},
+                "empty": {"type": "boolean", "default": True, "description": "Emit an empty <scene> with zero placeholder shapes"},
                 "beats_ms": {"type": "array", "items": {"type": "number"}},
             },
             "required": ["out"],
@@ -655,30 +648,27 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "amx_build_rig",
-        "description": "Generate a Multi-Null 3D Camera Dolly Rig (`camera3d`) or 2-Level Velocity Null Rig (`velocity`) XML.",
+        "description": "Generate a custom Multi-Null 3D Camera Dolly Rig (`camera3d`) XML from explicit waypoints.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "type": {"type": "string", "enum": ["camera3d", "velocity"], "default": "camera3d"},
+                "type": {"type": "string", "enum": ["camera3d"], "default": "camera3d"},
                 "dur": {"type": "number", "default": 10.0},
                 "width": {"type": "integer", "default": 1080},
                 "height": {"type": "integer", "default": 1080},
                 "preset": {"type": "string", "default": "smooth"},
-                "choreography": {"type": "string", "enum": list(CAMERA_CHOREOGRAPHIES), "description": "Non-repeating multi-shot 3D camera choreography archetype (orbit_thirds, whip_relay, editorial_drift, dutch_pendulum)"},
-                "move": {"type": "string", "enum": sorted(CAMERA_MOVE_PRESETS.keys()), "description": "Single 3D camera move preset"},
-                "sequence": {"type": "array", "items": {"type": "string", "enum": sorted(CAMERA_MOVE_PRESETS.keys())}, "description": "Multi-shot camera move sequence chained across the timeline (e.g. ['crane-up', 'whip-right', 'vertigo', 'orbit'])"},
-                "waypoints": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}, "description": "Custom waypoints [t, x, y, z, roll, pitch?, yaw?, fov?]"},
+                "waypoints": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}, "description": "Required custom waypoints [[t, x, y, z, roll, pitch?, yaw?, fov?], ...]"},
                 "fov": {"type": "number", "default": 45.0},
                 "camera_z": {"type": "number", "default": -1250.0},
-                "shake_mode": {"type": "string", "enum": ["none", "subtle", "impact", "handheld"], "default": "subtle"},
+                "shake_mode": {"type": "string", "enum": ["none", "impact"], "default": "none"},
                 "rack_focus": {"type": "array", "items": {"type": "number"}, "description": "Optional focus-blur distance keyframes (e.g. [900, 1250, 1650])"},
                 "focus_blur": {"type": "object", "description": "Optional manual <focus-blur> config: {enabled?, strength?, depth_of_field?/dof?, distance?}"},
                 "fog": {"type": "object", "description": "Optional 3D depth <fog> config: {enabled?, color?, near_z?/near?, far_z?/far?}"},
-                "with_shake": {"type": "boolean", "default": True},
-                "with_focus_blur": {"type": "boolean", "default": True},
+                "with_shake": {"type": "boolean", "default": False},
+                "with_focus_blur": {"type": "boolean", "default": False},
                 "base_id": {"type": "integer", "default": 200},
-                "beats_ms": {"type": "array", "items": {"type": "number"}},
             },
+            "required": ["waypoints"],
         },
     },
     {
@@ -1061,11 +1051,11 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "amx_layer_ops",
-        "description": "Full multi-layer XML ops: list (all layers 1,2,3..), inspect, add (image/video/text/shape/null/camera/audio/model/light), add-fx (attach any of 251 effects), add-audio-fx (attach any of 13 XML <audioEffects> DSP effects to an <audio> layer), set (edit property/text/color/effect param/fadeIn/fadeOut/keepPitch), set-kf (add/update sorted <kf> keyframe with easing incl. dynamic <gain> curves), split, duplicate, copy-fx, copy-style, parent/clippingMask, parent-weight, auto-orient, loop, motion presets, flip, fit/fill/stretch, crop, trim, reorder, flags, delete.",
+        "description": "Full multi-layer XML ops: list (all layers 1,2,3..), inspect, add (image/video/text/shape/null/camera/audio/model/light), add-fx (attach any of 251 effects), add-audio-fx (attach any of 13 XML <audioEffects> DSP effects to an <audio> layer), set (edit property/text/color/effect param/fadeIn/fadeOut/keepPitch), set-kf (add/update sorted <kf> keyframe with easing incl. dynamic <gain> curves), split, duplicate, copy-fx, copy-style, parent/clippingMask, parent-weight, auto-orient, loop, flip, fit/fill/stretch, crop, trim, reorder, flags, delete.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["list", "inspect", "add", "add-fx", "add-audio-fx", "set", "set-kf", "split", "duplicate", "copy-fx", "copy-style", "parent", "parent-weight", "auto-orient", "loop", "motion", "flip", "fit", "crop", "trim", "reorder", "flags", "delete"]},
+                "action": {"type": "string", "enum": ["list", "inspect", "add", "add-fx", "add-audio-fx", "set", "set-kf", "split", "duplicate", "copy-fx", "copy-style", "parent", "parent-weight", "auto-orient", "loop", "flip", "fit", "crop", "trim", "reorder", "flags", "delete"]},
                 "scene": {"type": "string"},
                 "out": {"type": "string"},
                 "id": {"type": "integer"},
@@ -1102,9 +1092,6 @@ TOOLS: List[Dict[str, Any]] = [
                 "prop_type": {"type": "string"},
                 "loop_mode": {"type": "string", "enum": ["repeat", "pingpong", "off"], "default": "repeat"},
                 "pause_ms": {"type": "number", "default": 0.0},
-                "preset": {"type": "string", "enum": list(MOTION_PRESETS)},
-                "dur_frac": {"type": "number", "default": 0.35},
-                "keyflow": {"type": "string", "default": "silk"},
                 "axis": {"type": "string", "enum": ["h", "v"], "default": "h"},
                 "fit_mode": {"type": "string", "enum": ["fit", "fill", "stretch"], "default": "fill"},
                 "crop": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
@@ -1236,13 +1223,13 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "amx_vector_gen",
-        "description": "Generate audio-driven RMS waveform SVGs or precision canvas-matched editorial vector SVGs (editorial_grid, film_frame, crop_marks) ready for add-svg.",
+        "description": "Generate real audio-driven RMS waveform SVGs ready for add-svg.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "out": {"type": "string", "description": "Output .svg file path"},
                 "kind": {"type": "string", "enum": list(VECTOR_GEN_KINDS), "default": "waveform"},
-                "audio": {"type": "string", "description": "Optional audio/video file to extract real RMS waveform bars from"},
+                "audio": {"type": "string", "description": "Audio/video file to extract real RMS waveform bars from"},
                 "width": {"type": "integer", "default": 1080},
                 "height": {"type": "integer", "default": 240},
                 "color": {"type": "string", "default": "#ffffffff"},
@@ -1251,7 +1238,7 @@ TOOLS: List[Dict[str, Any]] = [
                 "waveform_style": {"type": "string", "enum": ["mirror", "bars", "line"], "default": "mirror"},
                 "margin_pct": {"type": "number", "default": 0.07},
             },
-            "required": ["out"],
+            "required": ["out", "audio"],
         },
     },
     {
@@ -1523,9 +1510,9 @@ def _call_tool(name: str, args: Dict[str, Any]) -> Any:
             dur_sec=float(args.get("dur", 10.0)),
             bg_color=str(args.get("bg", "#ff141210")),
             camera3d=bool(args.get("camera3d", False)),
-            null_rig=bool(args.get("null_rig", True)),
+            null_rig=bool(args.get("null_rig", False)),
             beats_ms=[float(b) for b in args["beats_ms"]] if args.get("beats_ms") else None,
-            empty=bool(args.get("empty", False)),
+            empty=bool(args.get("empty", True)),
         )
         return {"ok": True, "out": str(out)}
     if name == "amx_prep_video":
@@ -1657,56 +1644,33 @@ def _call_tool(name: str, args: Dict[str, Any]) -> Any:
         )
     if name == "amx_build_rig":
         rtype = str(args.get("type", "camera3d"))
-        if rtype == "camera3d":
-            rack_vals = [float(x) for x in args["rack_focus"]] if args.get("rack_focus") else None
-            cam_z = float(args.get("camera_z", -1250.0))
-            if args.get("choreography"):
-                ch_key = str(args["choreography"]).strip().lower().replace("-", "_")
-                ch_beats = [float(b) for b in args["beats_ms"]] if args.get("beats_ms") else None
-                wps = build_camera_choreography_waypoints(ch_key, beats_ms=ch_beats, dur_sec=float(args.get("dur", 10.0)))
-                if ch_key == "editorial_drift" and not rack_vals:
-                    rack_vals = [abs(cam_z) - 260.0, abs(cam_z), abs(cam_z) + 280.0]
-            elif args.get("sequence"):
-                seq_moves = [str(m) for m in args["sequence"]]
-                wps = build_camera_sequence_waypoints(seq_moves)
-                if "rack-focus" in [m.lower() for m in seq_moves] and not rack_vals:
-                    rack_vals = [abs(cam_z) - 320.0, abs(cam_z), abs(cam_z) + 340.0]
-            elif args.get("move"):
-                mk = str(args["move"]).lower()
-                if mk not in CAMERA_MOVE_PRESETS:
-                    raise ValueError(f"Unknown camera move '{mk}'. Available: {', '.join(sorted(CAMERA_MOVE_PRESETS.keys()))}")
-                wps = list(CAMERA_MOVE_PRESETS[mk])
-                if mk == "rack-focus" and not rack_vals:
-                    rack_vals = [abs(cam_z) - 320.0, abs(cam_z), abs(cam_z) + 340.0]
-            else:
-                raw_wps = args.get("waypoints") or [[0, 0, 0, 0, 0, 0, 0], [0.35, 220, -120, -650, -10, 5, -10], [0.7, -180, 90, 420, 8, -4, 10], [1.0, 0, 0, 0, 0, 0, 0]]
-                wps = [tuple(float(v) for v in w) for w in raw_wps]
-            with_sh = bool(args.get("with_shake", True))
-            smode = str(args.get("shake_mode", "subtle" if with_sh else "none"))
-            return build_camera3d_rig(
-                wps,
-                dur_sec=float(args.get("dur", 10.0)),
-                width=int(args.get("width", 1080)),
-                height=int(args.get("height", 1080)),
-                fov=float(args.get("fov", 45.0)),
-                camera_z=cam_z,
-                preset=str(args.get("preset", "smooth")),
-                with_shake_null=with_sh and smode != "none",
-                with_focus_blur=bool(args.get("with_focus_blur", True)),
-                base_id=int(args.get("base_id", 200)),
-                shake_mode=smode,
-                rack_focus=rack_vals,
-                focus_blur=args.get("focus_blur"),
-                fog=args.get("fog"),
-            )
-        beats = [float(b) for b in (args.get("beats_ms") or [0, 500, 1000, 1500, 2000])]
-        return build_velocity_rig(
-            beats,
+        if rtype != "camera3d":
+            raise ValueError("Velocity rig preset was removed; author custom <nullobj> rigs explicitly with `amx_batch_layer_ops`.")
+        rack_vals = [float(x) for x in args["rack_focus"]] if args.get("rack_focus") else None
+        cam_z = float(args.get("camera_z", -1250.0))
+        if args.get("choreography") or args.get("sequence") or args.get("move"):
+            raise ValueError("Camera presets ('choreography', 'sequence', 'move') were removed; pass explicit 'waypoints'.")
+        raw_wps = args.get("waypoints")
+        if not raw_wps or len(raw_wps) < 2:
+            raise ValueError("amx_build_rig requires explicit 'waypoints' [[t, x, y, z, roll, ...], ...] with at least 2 poses.")
+        wps = [tuple(float(v) for v in w) for w in raw_wps]
+        with_sh = bool(args.get("with_shake", False))
+        smode = str(args.get("shake_mode", "impact" if with_sh else "none"))
+        return build_camera3d_rig(
+            wps,
             dur_sec=float(args.get("dur", 10.0)),
             width=int(args.get("width", 1080)),
             height=int(args.get("height", 1080)),
+            fov=float(args.get("fov", 45.0)),
+            camera_z=cam_z,
             preset=str(args.get("preset", "smooth")),
+            with_shake_null=with_sh or smode != "none",
+            with_focus_blur=bool(args.get("with_focus_blur", False)),
             base_id=int(args.get("base_id", 200)),
+            shake_mode=smode,
+            rack_focus=rack_vals,
+            focus_blur=args.get("focus_blur"),
+            fog=args.get("fog"),
         )
     if name == "amx_render_video":
         cmd_render(
@@ -2001,8 +1965,6 @@ def _call_tool(name: str, args: Dict[str, Any]) -> Any:
             return set_layer_parent(sc_p, out_p, ids, parent_id=args.get("parent_id"), clipping_mask=args.get("clipping_mask"))
         if act == "loop":
             return set_keyframe_loop(sc_p, out_p, int(args["id"]), str(args["prop"]), mode=str(args.get("loop_mode", "repeat")), pause_ms=float(args.get("pause_ms", 0.0)))
-        if act == "motion":
-            return apply_motion_preset(sc_p, out_p, int(args["id"]), str(args["preset"]), dur_frac=float(args.get("dur_frac", 0.35)), keyflow=str(args.get("keyflow", "silk")))
         if act == "flip":
             return flip_layer(sc_p, out_p, int(args["id"]), axis=str(args.get("axis", "h")))
         if act == "fit":

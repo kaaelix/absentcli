@@ -121,15 +121,9 @@ amx keyflow silk --dual-phase --prop scale --in-peak 1.35,1.35 --mid 1.0,1.0 --o
 
 MCP equivalent: `amx_dual_phase_xml`.
 
-## 4. Built-in Layer Motion Presets (13 Presets)
+## 4. Explicit Per-Layer Animation (`set-kfs` / `dual-phase`)
 
-Apply ready-made entrance/exit animation to any existing layer using `amx layer motion` or MCP `amx_layer_ops(action="motion")`:
-
-`zoom-in`, `zoom-out`, `pop-in`, `fade-in`, `fade-out`, `slide-left`, `slide-right`, `slide-up`, `slide-down`, `spin-in`, `spin-out`, `whip-left`, `whip-right`.
-
-```bash
-amx layer motion scene.xml -o scene.xml --id 101 --preset whip-left --dur-frac 0.30 --keyflow whip
-```
+Author custom keyframed entrances, holds, and exits directly via `amx batch` (`set-kfs` or `dual-phase`) or `amx layer set-kf` so each element moves intentionally for its role rather than reusing canned presets.
 
 ## 5. Speedramp Time-Remapping (`<embedScene>` / `<frame>`)
 
@@ -152,21 +146,17 @@ amx beat-link --beats-json beats.json --prop scale --dur 15.0 --base 1.0,1.0 --p
 
 MCP equivalent: `amx_detect_beats` followed by `amx_beat_link_xml`. Keep `attack-ms` short (`25-50ms`) and `decay-ms` under `220ms` so beats hit crisply and settle back to clean framing.
 
-## 7. Camera 3D & Velocity Null Rigs (`amx rig`)
+## 7. Custom 3D Camera Null Rigs (`amx rig`)
 
-Separating global sway, transition motion, and clip framing across parented `<nullobj>` layers prevents conflicting keyframes.
-
-### Velocity Null Rig (`--type velocity`)
-Creates a 2-level hierarchy: a master sway/drift Null parenting per-beat or per-clip motion Nulls, which parent the visual layers.
+Separating framing, camera dolly/orbit, and clip motion across parented `<nullobj>` layers prevents conflicting keyframes.
 
 ### 3D Camera Rig (`--type camera3d`)
-Creates a chained `<nullobj>` rig driving 3D `location (x, y, z)`, `rotation` (roll), and `<tilt>` (pitch/yaw) with destination-keyframe Keyflow easing, attached to a `<camera type="perspective">` with optional animated `<fov>`, `<focus-blur>` rack focus, and `--shake` mode (`none|subtle|impact|handheld`).
-
-All 14 camera move presets (`--move` or chained via `--sequence`):
-`dolly-in`, `dolly-out`, `crash-zoom`, `pan-left`, `pan-right`, `orbit`, `swoop`, `handheld`, `vertigo`, `whip-left`, `whip-right`, `crane-up`, `dutch-push`, `rack-focus`.
+Creates a chained `<nullobj>` rig driving 3D `location (x, y, z)`, `rotation` (roll), and `<tilt>` (pitch/yaw) with destination-keyframe Keyflow easing, attached to a `<camera type="perspective">` with optional animated `<fov>`, `<focus-blur>` rack focus, and `--shake` mode (`none|impact`).
 
 ```bash
-amx rig --type camera3d --dur 8.0 --width 1080 --height 1080 --sequence "crane-up,whip-right,vertigo,orbit" --shake impact -o cam_rig.xml
+amx rig --type camera3d --dur 8.0 --width 1080 --height 1080 \
+  --waypoints "0.0:-120,20,-40,-2.5,1.5,-5.0,44.0;0.5:110,-25,-260,2.0,-1.5,4.5,42.0;1.0:-30,10,-150,0.0,0.0,-1.5,43.0" \
+  --shake none -o cam_rig.xml
 ```
 
 Custom 3D waypoints: `--waypoints "t:x,y,z,roll[,pitch,yaw,fov];..."`.

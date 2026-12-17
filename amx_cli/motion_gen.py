@@ -107,98 +107,6 @@ def build_speedramp_xml(
     }
 
 
-# Waypoint tuple: (t_norm, x, y, z, roll_deg[, pitch_deg, yaw_deg, fov_deg])
-CAMERA_MOVE_PRESETS: Dict[str, List[Tuple[float, ...]]] = {
-    "dolly-in": [(0.0, 0, 0, 0, 0, 0, 0), (1.0, 0, 0, -520, 0, 0, 0)],
-    "dolly-out": [(0.0, 0, 0, -520, 0, 0, 0), (1.0, 0, 0, 0, 0, 0, 0)],
-    "crash-zoom": [(0.0, 0, 0, 0, 0, 0, 0, 45.0), (0.35, 0, 0, -780, -6, 2, -3, 52.0), (1.0, 0, 0, -420, 0, 0, 0, 45.0)],
-    "pan-left": [(0.0, 260, 0, -120, 0, 0, 6), (1.0, -260, 0, -120, 0, 0, -6)],
-    "pan-right": [(0.0, -260, 0, -120, 0, 0, -6), (1.0, 260, 0, -120, 0, 0, 6)],
-    "orbit": [(0.0, -180, -40, -180, -5, 3, -12), (0.5, 0, 30, -340, 0, -2, 0), (1.0, 180, -40, -180, 5, 3, 12)],
-    "swoop": [(0.0, -180, -120, -140, -10, -8, -10), (0.45, 140, 70, -420, 8, 5, 8), (1.0, 0, 0, -100, 0, 0, 0)],
-    "handheld": [(0.0, 0, 0, -60, 0, 0, 0), (0.33, 28, -22, -95, -1.8, 1.2, -1.5), (0.66, -24, 18, -50, 1.5, -1.0, 1.2), (1.0, 0, 0, -60, 0, 0, 0)],
-    "vertigo": [(0.0, 0, 0, 80, 0, 0, 0, 34.0), (1.0, 0, 0, -380, 0, 0, 0, 60.0)],
-    "whip-left": [(0.0, 180, 0, -100, 4, 0, 12), (0.40, -180, 0, -140, -4, 0, -12), (1.0, -120, 0, -100, 0, 0, -6)],
-    "whip-right": [(0.0, -180, 0, -100, -4, 0, -12), (0.40, 180, 0, -140, 4, 0, 12), (1.0, 120, 0, -100, 0, 0, 6)],
-    "crane-up": [(0.0, 0, 140, -100, 0, 10, 0), (1.0, 0, -140, -240, 0, -12, 0)],
-    "dutch-push": [(0.0, -90, 60, -60, 0, 4, -8, 48.0), (1.0, 70, -30, -360, -10, -3, 8, 38.0)],
-    "rack-focus": [(0.0, -70, 0, -120, -1.5, 0, -3), (1.0, 70, 0, -220, 1.5, 0, 3)],
-    "orbit-thirds": [(0.0, -165, -35, -80, -3.5, 2.5, -10), (0.5, 145, 25, -320, 3.0, -2.0, 9), (1.0, 165, -20, -240, 1.5, 1.0, 10)],
-    "editorial-drift": [(0.0, -85, 45, -40, -1.2, 2.0, -4.5, 44.0), (1.0, 65, -30, -190, 1.4, -1.5, 4.0, 42.0)],
-    "dutch-pendulum": [(0.0, -110, 20, -90, -7.0, 1.5, -6), (0.5, 110, -25, -310, 7.0, -2.0, 6), (1.0, 0, 0, -180, -2.0, 0, 0)],
-}
-
-CAMERA_CHOREOGRAPHIES: Tuple[str, ...] = (
-    "orbit_thirds",
-    "whip_relay",
-    "editorial_drift",
-    "dutch_pendulum",
-)
-
-
-def build_camera_choreography_waypoints(
-    choreography: str,
-    beats_ms: Optional[List[float]] = None,
-    dur_sec: float = 10.0,
-) -> List[Tuple[float, ...]]:
-    """Generate non-repeating multi-shot 3D camera waypoints anchored to beat timestamps (or musical phrases) so camera motion never stalls in dead-center push-in."""
-    key = choreography.strip().lower().replace("-", "_")
-    if key not in CAMERA_CHOREOGRAPHIES:
-        raise ValueError(f"Unknown camera choreography '{choreography}'. Available: {', '.join(CAMERA_CHOREOGRAPHIES)}")
-    total_ms = max(500.0, float(dur_sec) * 1000.0)
-    anchors: List[float] = [0.0]
-    if beats_ms:
-        for b in sorted(float(x) for x in beats_ms):
-            u = b / total_ms
-            if 0.06 <= u <= 0.94 and (u - anchors[-1]) >= 0.10:
-                anchors.append(round(u, 5))
-    if len(anchors) < 3:
-        n_seg = 3 if key == "editorial_drift" else 4
-        anchors = [round(i / n_seg, 5) for i in range(n_seg + 1)]
-    elif anchors[-1] < 0.96:
-        anchors.append(1.0)
-    else:
-        anchors[-1] = 1.0
-
-    # Pose palette per archetype: (x, y, z, roll, pitch, yaw, fov) - cycles axes so back-to-back segments never clone
-    if key == "orbit_thirds":
-        poses = [
-            (-170.0, -35.0, -90.0, -3.0, 2.2, -10.5, 44.0),
-            (160.0, 40.0, -310.0, 2.8, -2.5, 9.5, 42.0),
-            (-135.0, 75.0, -440.0, -2.2, -4.0, -8.0, 46.0),
-            (175.0, -55.0, -210.0, 3.2, 3.0, 11.0, 43.0),
-        ]
-    elif key == "whip_relay":
-        # Cycles: +X lateral whip -> -Z depth punch -> -Y crane drop -> dutch roll pull-back
-        poses = [
-            (-190.0, 0.0, -80.0, -3.5, 0.0, -11.0, 45.0),
-            (185.0, 10.0, -120.0, 4.0, -1.0, 11.0, 46.0),
-            (40.0, -20.0, -520.0, -1.5, 1.5, 2.5, 50.0),
-            (-60.0, -155.0, -280.0, 2.0, 9.5, -4.0, 44.0),
-            (95.0, 55.0, -160.0, -8.5, -3.5, 6.0, 42.0),
-        ]
-    elif key == "editorial_drift":
-        poses = [
-            (-95.0, 45.0, -30.0, -1.2, 2.2, -4.5, 44.0),
-            (75.0, -25.0, -175.0, 1.4, -1.6, 3.8, 42.0),
-            (-55.0, -40.0, -260.0, -0.9, 1.8, -2.8, 41.0),
-            (85.0, 20.0, -140.0, 1.1, -1.2, 4.0, 43.0),
-        ]
-    else:  # dutch_pendulum
-        poses = [
-            (-115.0, 25.0, -90.0, -7.0, 1.8, -6.5, 45.0),
-            (120.0, -30.0, -340.0, 7.2, -2.2, 6.8, 47.0),
-            (-95.0, -45.0, -210.0, -5.8, 2.6, -5.2, 43.0),
-            (80.0, 30.0, -410.0, 6.4, -1.8, 4.8, 46.0),
-        ]
-
-    wps: List[Tuple[float, ...]] = []
-    for idx, t_u in enumerate(anchors):
-        px, py, pz, pr, pp, pyw, pfov = poses[idx % len(poses)]
-        wps.append((t_u, px, py, pz, pr, pp, pyw, pfov))
-    return wps
-
-
 def _unpack_waypoint(wp: Tuple[float, ...]) -> Tuple[float, float, float, float, float, float, float, Optional[float]]:
     t = float(wp[0])
     x = float(wp[1]) if len(wp) > 1 else 0.0
@@ -209,43 +117,6 @@ def _unpack_waypoint(wp: Tuple[float, ...]) -> Tuple[float, float, float, float,
     yaw = float(wp[6]) if len(wp) > 6 else 0.0
     fov_v = float(wp[7]) if len(wp) > 7 and wp[7] is not None else None
     return (t, x, y, z, r, pitch, yaw, fov_v)
-
-
-def build_camera_sequence_waypoints(moves: List[str]) -> List[Tuple[float, ...]]:
-    """Combine multiple CAMERA_MOVE_PRESETS continuously across [0.0..1.0] using relative deltas so consecutive moves flow without teleport jumps."""
-    cleaned = [m.strip().lower() for m in moves if m.strip()]
-    if not cleaned:
-        raise ValueError("Provide at least one camera move in sequence.")
-    for m in cleaned:
-        if m not in CAMERA_MOVE_PRESETS:
-            raise ValueError(f"Unknown camera move '{m}'. Available: {', '.join(sorted(CAMERA_MOVE_PRESETS.keys()))}")
-    n = len(cleaned)
-    cur_x = cur_y = cur_z = cur_r = cur_p = cur_yw = 0.0
-    cur_fov: Optional[float] = None
-    out: List[Tuple[float, ...]] = [(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, None)]
-    for idx, m in enumerate(cleaned):
-        t_start = idx / n
-        t_span = 1.0 / n
-        seg_wps = [_unpack_waypoint(w) for w in CAMERA_MOVE_PRESETS[m]]
-        base = seg_wps[0]
-        if idx == 0 and base[7] is not None:
-            out[0] = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, base[7])
-            cur_fov = base[7]
-        for raw in seg_wps[1:]:
-            t_local, x, y, z, r, pitch, yaw, fov_v = raw
-            t_global = round(t_start + t_local * t_span, 5)
-            nx = cur_x + (x - base[1])
-            ny = cur_y + (y - base[2])
-            nz = cur_z + (z - base[3])
-            nr = cur_r + (r - base[4])
-            np_ = cur_p + (pitch - base[5])
-            nyw = cur_yw + (yaw - base[6])
-            nfov = fov_v if fov_v is not None else cur_fov
-            out.append((t_global, nx, ny, nz, nr, np_, nyw, nfov))
-        # Advance accumulated pose to end of this move
-        last = out[-1]
-        cur_x, cur_y, cur_z, cur_r, cur_p, cur_yw, cur_fov = last[1], last[2], last[3], last[4], last[5], last[6], last[7]
-    return out
 
 
 def _norm_argb(color: str) -> str:
@@ -263,10 +134,10 @@ def build_camera3d_rig(
     fov: float = 45.0,
     camera_z: float = -1250.0,
     preset: str = "smooth",
-    with_shake_null: bool = True,
-    with_focus_blur: bool = True,
+    with_shake_null: bool = False,
+    with_focus_blur: bool = False,
     base_id: int = 200,
-    shake_mode: str = "subtle",
+    shake_mode: str = "none",
     rack_focus: Optional[List[float]] = None,
     focus_blur: Optional[Dict[str, Any]] = None,
     fog: Optional[Dict[str, Any]] = None,
@@ -278,46 +149,24 @@ def build_camera3d_rig(
     total_ms = int(round(dur_sec * 1000))
     kf = compute_keyflow_mirror(*KEYFLOW_PRESETS.get(preset.lower(), KEYFLOW_PRESETS["smooth"]))
 
-    smode = (shake_mode or ("subtle" if with_shake_null else "none")).strip().lower()
-    if not with_shake_null:
+    smode = (shake_mode or "none").strip().lower()
+    if not with_shake_null and smode == "none":
         smode = "none"
+    elif smode in ("subtle", "handheld"):
+        raise ValueError(f"Camera shake preset '{smode}' was removed; use 'none' or 'impact', or author custom rig effects.")
+    elif smode not in ("none", "impact"):
+        raise ValueError(f"Unknown shake_mode '{shake_mode}'. Supported: none, impact")
 
     lines: List[str] = []
     cur_parent: Optional[int] = None
     next_id = base_id
 
-    # 1. Root anchor Null (with optional shake mode: none | subtle | impact | handheld)
+    # 1. Root anchor Null (optional transient impact hit only; no nonstop ambient shake presets)
     sid = next_id
     next_id += 1
     lines.append(f'<nullobj id="{sid}" label="Cam Root ({smode})" startTime="0" endTime="{total_ms}">')
     lines.append(f'  <transform><location value="{width/2:.1f},{height/2:.1f},0.0"/></transform>')
-    if smode == "subtle":
-        lines.extend([
-            '  <effect id="absent.swing">',
-            '    <property name="freq" type="float" value="0.65"/>',
-            '    <property name="angle1" type="angle" value="-0.6"/>',
-            '    <property name="angle2" type="angle" value="0.6"/>',
-            '  </effect>',
-            '  <effect id="absent.oscillate">',
-            '    <property name="angle" type="angle" value="35.0"/>',
-            '    <property name="frequency" type="float" value="0.8"/>',
-            '    <property name="magnitude" type="float" value="4.0"/>',
-            '  </effect>',
-        ])
-    elif smode == "handheld":
-        lines.extend([
-            '  <effect id="absent.swing">',
-            '    <property name="freq" type="float" value="1.35"/>',
-            '    <property name="angle1" type="angle" value="-1.4"/>',
-            '    <property name="angle2" type="angle" value="1.4"/>',
-            '  </effect>',
-            '  <effect id="absent.oscillate">',
-            '    <property name="angle" type="angle" value="62.0"/>',
-            '    <property name="frequency" type="float" value="1.7"/>',
-            '    <property name="magnitude" type="float" value="11.0"/>',
-            '  </effect>',
-        ])
-    elif smode == "impact":
+    if smode == "impact":
         lines.extend([
             '  <effect id="absent.oscillate">',
             '    <property name="angle" type="angle" value="90.0"/>',
@@ -455,78 +304,6 @@ def build_camera3d_rig(
         "hasRackFocus": bool(fb_rack and len(fb_rack) >= 2),
         "hasFocusBlur": fb_enabled,
         "hasFog": fog_enabled,
-        "xml": "\n".join(lines),
-    }
-
-
-def build_velocity_rig(
-    beats_ms: List[float],
-    dur_sec: float = 10.0,
-    width: int = 1080,
-    height: int = 1080,
-    preset: str = "smooth",
-    base_id: int = 300,
-) -> Dict[str, Any]:
-    """Generate a 2-Level Velocity Null Rig (`OMBANG` Master Sway -> Per-Beat Alternating Zoom/Pan Nulls)."""
-    total_ms = int(round(dur_sec * 1000))
-    cuts = sorted(set(int(round(b)) for b in beats_ms if 0 <= b < total_ms))
-    if not cuts or cuts[0] > 0:
-        cuts.insert(0, 0)
-    cuts.append(total_ms)
-    kf = compute_keyflow_mirror(*KEYFLOW_PRESETS.get(preset.lower(), KEYFLOW_PRESETS["smooth"]))
-
-    master_id = base_id
-    lines = [
-        f'<nullobj id="{master_id}" label="OMBANG Master" startTime="0" endTime="{total_ms}">',
-        f'  <transform><location value="{width/2:.1f},{height/2:.1f},0.0"/></transform>',
-        '  <effect id="absent.swing">',
-        '    <property name="freq" type="float" value="1.25"/>',
-        '    <property name="angle1" type="angle" value="-0.9"/>',
-        '    <property name="angle2" type="angle" value="0.9"/>',
-        "  </effect>",
-        '  <effect id="absent.oscillate">',
-        '    <property name="angle" type="angle" value="45.0"/>',
-        '    <property name="frequency" type="float" value="1.35"/>',
-        '    <property name="magnitude" type="float" value="5.0"/>',
-        "  </effect>",
-        "</nullobj>",
-    ]
-
-    null_ids = []
-    for idx in range(len(cuts) - 1):
-        st, et = cuts[idx], cuts[idx + 1]
-        if et - st < 80:
-            continue
-        nid = base_id + 1 + idx
-        null_ids.append(nid)
-        # Alternate zoom-in / zoom-out with mirrored Keyflow
-        if idx % 2 == 0:
-            s0, sm, s1 = "1.52,1.52", "1.00,1.00", "0.84,0.84"
-            rot = (-6.0, 0.0, 5.0)
-        else:
-            s0, sm, s1 = "0.78,0.78", "1.04,1.04", "1.48,1.48"
-            rot = (6.0, 0.0, -5.0)
-        lines.extend([
-            f'<nullobj id="{nid}" parent="{master_id}" label="Beat Null {idx + 1}" startTime="{st}" endTime="{et}">',
-            "  <transform>",
-            "    <scale>",
-            f'      <kf t="0.000000" v="{s0}"/>',
-            f'      <kf t="0.480000" v="{sm}" {kf["arriveAttr"]}/>',
-            f'      <kf t="1.000000" v="{s1}" {kf["departAttr"]}/>',
-            "    </scale>",
-            "    <rotation>",
-            f'      <kf t="0.000000" v="{rot[0]:.1f}"/>',
-            f'      <kf t="0.480000" v="{rot[1]:.1f}" {kf["arriveAttr"]}/>',
-            f'      <kf t="1.000000" v="{rot[2]:.1f}" {kf["departAttr"]}/>',
-            "    </rotation>",
-            "  </transform>",
-            "</nullobj>",
-        ])
-
-    return {
-        "type": "velocity",
-        "masterNullId": master_id,
-        "beatNullIds": null_ids,
         "xml": "\n".join(lines),
     }
 

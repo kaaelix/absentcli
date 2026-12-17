@@ -50,36 +50,31 @@ Only one active `<camera>` drives the viewport at any given timestamp.
 | `<fog enabled="true\|false">` | Distance depth fog blending into `<color>` between `<near-z>` and `<far-z>` (all keyframeable) |
 | `parent="<null_id>"` | Attach to one or more `<nullobj>` controllers to separate dolly, orbit, and shake |
 
-CLI generator:
+CLI generator (explicit custom waypoints required; camera presets were removed to prevent canned AI motion):
 
 ```bash
-# Single move with 3D <tilt>, <fov>, and shake control
-amx rig --type camera3d --dur 6.0 --width 1080 --height 1080 --move vertigo --preset smooth --shake none -o cam_rig.xml
-
-# Multi-shot camera sequence with 3D depth fog and manual focus-blur parameters
+# Custom 3D camera rig with explicit waypoints, 3D depth fog, and optional manual focus-blur
 amx rig --type camera3d --dur 10.0 --width 1080 --height 1080 \
-  --sequence "crane-up,whip-right,vertigo,orbit" --shake impact \
-  --focus-strength 0.30 --focus-dof 240 --rack-focus "900,1250,1650" \
+  --waypoints "0.0:-120,30,-40,-2.5,1.5,-5.0,44.0;0.45:90,-25,-220,2.0,-1.5,4.5,42.0;1.0:-40,-10,-140,0.0,0.5,-2.0,43.0" \
+  --shake none --with-focus-blur --focus-strength 0.30 --focus-dof 240 --rack-focus "900,1250,1650" \
   --fog-color "#ff0a0a12" --fog-near 1400 --fog-far 4500 -o cam_seq.xml
 ```
 
-- **4 multi-shot `--choreography` archetypes (recommended to prevent dead-center repetition):** `orbit_thirds` (off-center rule-of-thirds X+Z arc with counter-yaw), `whip_relay` (cycles X-whip -> Z-punch -> Y-drop -> dutch-snap across beats without repeating an axis back-to-back), `editorial_drift` (slow asymmetric float + automatic rack focus for calm vocal holds), and `dutch_pendulum` (alternating banking roll + Z push/pull).
-- **All 17 built-in `--move` presets:** `dolly-in`, `dolly-out`, `crash-zoom`, `pan-left`, `pan-right`, `orbit` (with counter-yaw `<tilt>`), `orbit-thirds`, `editorial-drift`, `dutch-pendulum`, `swoop`, `handheld`, `vertigo` (dolly-zoom combining Z push with `<fov>` widening), `whip-left`, `whip-right`, `crane-up` (vertical rise + downward pitch `<tilt>`), `dutch-push` (roll + yaw + FOV tighten), `rack-focus` (animated `<focus-blur><distance>`).
-- **Shake profiles (`--shake`):** `none` (clean studio moves), `subtle` (default micro-drift), `impact` (brief 120ms decaying drop hit only), `handheld` (organic camera float).
+- **Shake profiles (`--shake`):** `none` (default clean move) or `impact` (brief 120ms decaying drop hit only). Nonstop ambient `subtle`/`handheld` shake presets were removed.
 - **Manual `<focus-blur>` & `<fog>` control:** pass `fog: {color, near_z, far_z}` and `focus_blur: {strength, depth_of_field, distance}` in `amx batch` (`add-rig`, `add`, `set`, `style`), or animate individual channels via `set` / `set-kf` / `set-kfs` using `focus-blur.strength`, `focus-blur.depth-of-field`, `focus-blur.distance`, `fog.color`, `fog.near-z`, `fog.far-z`, `focus-blur.enabled`, `fog.enabled`.
 - **Custom 3D waypoints:** `--waypoints "t:x,y,z,roll[,pitch,yaw,fov];..."`.
 
 ### Camera Shot Grammar (Preventing Repetitive Camera Motion)
 
-Do not repeat the same camera move (such as `dolly-in -> dolly-out -> dolly-in`) across consecutive beats. Pair distinct camera language to each musical/story section and stage layers at genuine Z depths (`z=-250` foreground, `z=0` hero, `z=+400` backdrop):
+Do not repeat the same camera axis (such as center-push -> pull-back -> center-push) across consecutive beats. Craft custom waypoints matching each musical/story section and stage layers at genuine Z depths (`z=-250` foreground, `z=0` hero, `z=+400` backdrop):
 
-| Edit section | Recommended camera language | Why it works |
+| Edit section | Recommended camera intent | Why it works |
 | :--- | :--- | :--- |
-| Intro / Establish | `crane-up` or `rack-focus` (`--shake none`) | Reveals layered Z parallax calmly without wasting drop energy |
-| Build / Tension | `dutch-push` or `whip-left` / `whip-right` | Adds directional momentum via `<tilt>` yaw/pitch and roll before the hit |
-| Musical Drop | `vertigo` or `crash-zoom` (`--shake impact`) | `<fov>` shift + brief decaying impact shake hits hard without constant wobble |
-| Hero / Showcase | `orbit` or `swoop` (`--shake subtle`) | Counter-yaw orbit separates foreground text from background planes |
-| Outro / Settle | `dolly-out` or slow `rack-focus` (`--shake none`) | Releases tension cleanly into stillness |
+| Intro / Establish | Slow lateral drift + crane rise (`--shake none`) | Reveals layered Z parallax calmly without wasting drop energy |
+| Build / Tension | Diagonal yaw/pitch push + subtle roll | Adds directional momentum via `<tilt>` before the hit |
+| Musical Drop | Off-center Z push + `<fov>` change (`--shake impact`) | Focal-length shift + brief decaying impact hit lands hard without constant wobble |
+| Hero / Showcase | Off-center arc with counter-yaw (`--shake none`) | Separates foreground text from background planes |
+| Outro / Settle | Gentle pull-back + rack focus (`--shake none`) | Releases tension cleanly into stillness |
 
 `amx audit` flags `REPETITIVE_MOTION` automatically whenever 3+ consecutive camera or clip segments repeat the exact same motion axis and direction.
 

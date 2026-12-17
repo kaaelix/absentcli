@@ -74,29 +74,22 @@ from .effects_db import (
 )
 from .migrate import export_to_alight_motion, migrate_xml_file, needs_migration
 from .motion_gen import (
-    CAMERA_CHOREOGRAPHIES,
-    CAMERA_MOVE_PRESETS,
     MORPH_SHAPES,
     build_camera3d_rig,
-    build_camera_choreography_waypoints,
-    build_camera_sequence_waypoints,
     build_dual_phase_xml,
     build_path_follow_xml,
     build_shape_morph_xml,
     build_speedramp_xml,
-    build_velocity_rig,
 )
 from .render_cache import cache_clear, cache_status, render_frames_cached
 from .scene_ops import (
     ADD_LAYER_KINDS,
     AUDIO_FX_DEFAULTS,
     CREATE_RES_PRESETS,
-    MOTION_PRESETS,
     apply_batch_ops,
     add_audio_effect_to_layer,
     add_effect_to_layer,
     add_layer,
-    apply_motion_preset,
     auto_orient_to_path,
     copy_effects,
     copy_layer_style,
@@ -1193,9 +1186,9 @@ def cmd_scene_init(args: argparse.Namespace) -> int:
         dur_sec=args.dur,
         bg_color=args.bg,
         camera3d=args.camera3d,
-        null_rig=not args.no_null_rig,
+        null_rig=False if getattr(args, "no_null_rig", False) else bool(getattr(args, "null_rig", False)),
         beats_ms=beats_ms,
-        empty=bool(getattr(args, "empty", False)),
+        empty=True,
     )
     print(f"Generated scene XML ({args.width}x{args.height} @{args.fps}fps, {args.dur:g}s) -> {out}")
     return 0
@@ -1792,10 +1785,6 @@ def cmd_layer(args: argparse.Namespace) -> int:
         if args.id is None or not args.prop:
             raise ValueError("loop requires --id <layer_id> and --prop <scale|rotation|location|...>")
         res = set_keyframe_loop(Path(args.scene), out_p, args.id, args.prop, mode=args.loop_mode, pause_ms=args.pause_ms)
-    elif act == "motion":
-        if args.id is None or not args.preset:
-            raise ValueError(f"motion requires --id <layer_id> and --preset ({', '.join(MOTION_PRESETS)})")
-        res = apply_motion_preset(Path(args.scene), out_p, args.id, args.preset, dur_frac=args.dur_frac, keyflow=args.keyflow)
     elif act == "flip":
         if args.id is None:
             raise ValueError("flip requires --id <layer_id>")
@@ -2328,100 +2317,59 @@ def cmd_speedramp(args: argparse.Namespace) -> int:
 
 
 def cmd_rig(args: argparse.Namespace) -> int:
-    if args.type == "camera3d":
-        rack_vals: Optional[List[float]] = None
-        if getattr(args, "rack_focus", None):
-            rack_vals = [float(x.strip()) for x in args.rack_focus.split(",") if x.strip()]
-        if getattr(args, "choreography", None):
-            ch_beats: Optional[List[float]] = None
-            if getattr(args, "beats_json", None):
-                bd = json.loads(Path(args.beats_json).read_text(encoding="utf-8"))
-                ch_beats = [float(x) for x in bd.get("beatsMs", bd if isinstance(bd, list) else [])]
-            elif getattr(args, "beats_ms", None):
-                ch_beats = [float(x.strip()) for x in args.beats_ms.split(",") if x.strip()]
-            wps = build_camera_choreography_waypoints(args.choreography, beats_ms=ch_beats, dur_sec=args.dur)
-            if args.choreography.strip().lower().replace("-", "_") == "editorial_drift" and not rack_vals:
-                rack_vals = [abs(args.camera_z) - 260.0, abs(args.camera_z), abs(args.camera_z) + 280.0]
-        elif getattr(args, "sequence", None):
-            seq_moves = [m.strip() for m in args.sequence.split(",") if m.strip()]
-            wps = build_camera_sequence_waypoints(seq_moves)
-            if "rack-focus" in [m.lower() for m in seq_moves] and not rack_vals:
-                rack_vals = [abs(args.camera_z) - 320.0, abs(args.camera_z), abs(args.camera_z) + 340.0]
-        elif getattr(args, "move", None):
-            mk = args.move.lower()
-            if mk not in CAMERA_MOVE_PRESETS:
-                raise ValueError(f"Unknown camera move '{args.move}'. Available: {', '.join(sorted(CAMERA_MOVE_PRESETS.keys()))}")
-            wps = list(CAMERA_MOVE_PRESETS[mk])
-            if mk == "rack-focus" and not rack_vals:
-                rack_vals = [abs(args.camera_z) - 320.0, abs(args.camera_z), abs(args.camera_z) + 340.0]
-        else:
-            wps = []
-            raw_wp = args.waypoints or "0:0,0,0,0,0,0;0.35:220,-120,-650,-10,5,-10;0.7:-180,90,420,8,-4,10;1.0:0,0,0,0,0,0"
-            for seg in raw_wp.split(";"):
-                seg = seg.strip()
-                if not seg:
-                    continue
-                t_s, vals_s = seg.split(":", 1)
-                nums = [float(x.strip()) for x in vals_s.split(",")]
-                while len(nums) < 4:
-                    nums.append(0.0)
-                wps.append((float(t_s), *nums))
-        shake_mode = "none" if args.no_shake else (getattr(args, "shake", None) or "subtle")
-        fb_cfg: Optional[Dict[str, Any]] = None
-        if any(getattr(args, k, None) is not None for k in ("focus_strength", "focus_dof", "focus_distance")):
-            fb_cfg = {"enabled": not args.no_focus_blur}
-            if getattr(args, "focus_strength", None) is not None:
-                fb_cfg["strength"] = args.focus_strength
-            if getattr(args, "focus_dof", None) is not None:
-                fb_cfg["depth_of_field"] = args.focus_dof
-            if getattr(args, "focus_distance", None) is not None:
-                fb_cfg["distance"] = args.focus_distance
-        fog_cfg: Optional[Dict[str, Any]] = None
-        if getattr(args, "fog", False) or any(getattr(args, k, None) is not None for k in ("fog_color", "fog_near", "fog_far")):
-            fog_cfg = {"enabled": True}
-            if getattr(args, "fog_color", None) is not None:
-                fog_cfg["color"] = args.fog_color
-            if getattr(args, "fog_near", None) is not None:
-                fog_cfg["near_z"] = args.fog_near
-            if getattr(args, "fog_far", None) is not None:
-                fog_cfg["far_z"] = args.fog_far
-        res = build_camera3d_rig(
-            wps,
-            dur_sec=args.dur,
-            width=args.width,
-            height=args.height,
-            fov=args.fov,
-            camera_z=args.camera_z,
-            preset=args.preset,
-            with_shake_null=not args.no_shake and shake_mode != "none",
-            with_focus_blur=not args.no_focus_blur,
-            base_id=args.base_id,
-            shake_mode=shake_mode,
-            rack_focus=rack_vals,
-            focus_blur=fb_cfg,
-            fog=fog_cfg,
-        )
-    else:
-        beats_ms: List[float] = []
-        if args.beats_json:
-            bd = json.loads(Path(args.beats_json).read_text(encoding="utf-8"))
-            beats_ms = bd.get("beatsMs", bd if isinstance(bd, list) else [])
-        elif args.beats_ms:
-            beats_ms = [float(x.strip()) for x in args.beats_ms.split(",") if x.strip()]
-        else:
-            step = 500.0
-            t = 0.0
-            while t < args.dur * 1000.0:
-                beats_ms.append(t)
-                t += step
-        res = build_velocity_rig(
-            beats_ms,
-            dur_sec=args.dur,
-            width=args.width,
-            height=args.height,
-            preset=args.preset,
-            base_id=args.base_id,
-        )
+    if args.type != "camera3d":
+        raise ValueError("Velocity rig preset was removed; author custom <nullobj> rigs explicitly with `amx batch`.")
+    rack_vals: Optional[List[float]] = None
+    if getattr(args, "rack_focus", None):
+        rack_vals = [float(x.strip()) for x in args.rack_focus.split(",") if x.strip()]
+    if not getattr(args, "waypoints", None):
+        raise ValueError("camera3d rig requires explicit --waypoints 't:x,y,z,rot[,pitch,yaw,fov];...' (camera presets were removed).")
+    wps = []
+    for seg in args.waypoints.split(";"):
+        seg = seg.strip()
+        if not seg:
+            continue
+        t_s, vals_s = seg.split(":", 1)
+        nums = [float(x.strip()) for x in vals_s.split(",")]
+        while len(nums) < 4:
+            nums.append(0.0)
+        wps.append((float(t_s), *nums))
+    shake_mode = "none" if args.no_shake else (getattr(args, "shake", None) or "none")
+    with_fb = bool(getattr(args, "with_focus_blur", False)) and not getattr(args, "no_focus_blur", False)
+    fb_cfg: Optional[Dict[str, Any]] = None
+    if any(getattr(args, k, None) is not None for k in ("focus_strength", "focus_dof", "focus_distance")):
+        fb_cfg = {"enabled": not getattr(args, "no_focus_blur", False)}
+        if getattr(args, "focus_strength", None) is not None:
+            fb_cfg["strength"] = args.focus_strength
+        if getattr(args, "focus_dof", None) is not None:
+            fb_cfg["depth_of_field"] = args.focus_dof
+        if getattr(args, "focus_distance", None) is not None:
+            fb_cfg["distance"] = args.focus_distance
+    fog_cfg: Optional[Dict[str, Any]] = None
+    if getattr(args, "fog", False) or any(getattr(args, k, None) is not None for k in ("fog_color", "fog_near", "fog_far")):
+        fog_cfg = {"enabled": True}
+        if getattr(args, "fog_color", None) is not None:
+            fog_cfg["color"] = args.fog_color
+        if getattr(args, "fog_near", None) is not None:
+            fog_cfg["near_z"] = args.fog_near
+        if getattr(args, "fog_far", None) is not None:
+            fog_cfg["far_z"] = args.fog_far
+    res = build_camera3d_rig(
+        wps,
+        dur_sec=args.dur,
+        width=args.width,
+        height=args.height,
+        fov=args.fov,
+        camera_z=args.camera_z,
+        preset=args.preset,
+        with_shake_null=not args.no_shake and shake_mode != "none",
+        with_focus_blur=with_fb,
+        base_id=args.base_id,
+        shake_mode=shake_mode,
+        rack_focus=rack_vals,
+        focus_blur=fb_cfg,
+        fog=fog_cfg,
+    )
     if args.out:
         Path(args.out).write_text(res["xml"] + "\n", encoding="utf-8")
     if args.json:
@@ -2883,7 +2831,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_create)
 
-    p = sub.add_parser("scene-init", help="Generate a valid AbsentMotion XML scaffold (with optional 3D camera, null rig & beat bookmarks)")
+    p = sub.add_parser("scene-init", help="Generate an empty AbsentMotion XML scene scaffold (with optional 3D camera, null rig & beat bookmarks)")
     p.add_argument("out", help="Output .xml path")
     p.add_argument("--title", default="AMX Project")
     p.add_argument("--width", type=int, default=1080)
@@ -2892,8 +2840,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dur", type=float, default=10.0)
     p.add_argument("--bg", default="#ff141210")
     p.add_argument("--camera3d", action="store_true")
+    p.add_argument("--null-rig", action="store_true", help="Include a starter Master Rig <nullobj>")
     p.add_argument("--no-null-rig", action="store_true")
-    p.add_argument("--empty", action="store_true", help="Emit an empty <scene> with zero default layers")
+    p.add_argument("--empty", action="store_true", default=True, help="Emit an empty <scene> with zero default layers (default)")
     p.add_argument("--beats-json", default=None, help="Optional JSON from `amx beats --out` to embed <bookmark> markers")
     p.set_defaults(func=cmd_scene_init)
 
@@ -3124,8 +3073,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_group)
 
-    p = sub.add_parser("layer", help="Full multi-layer XML studio: list, inspect, add, add-fx, add-audio-fx, set, set-kf, split, duplicate, copy-fx, copy-style, parent, parent-weight, auto-orient, loop, motion, flip, fit, crop, trim, reorder, flags, delete")
-    p.add_argument("action", choices=["list", "inspect", "add", "add-fx", "add-audio-fx", "set", "set-kf", "split", "duplicate", "copy-fx", "copy-style", "parent", "parent-weight", "auto-orient", "loop", "motion", "flip", "fit", "crop", "trim", "reorder", "flags", "delete"])
+    p = sub.add_parser("layer", help="Full multi-layer XML studio: list, inspect, add, add-fx, add-audio-fx, set, set-kf, split, duplicate, copy-fx, copy-style, parent, parent-weight, auto-orient, loop, flip, fit, crop, trim, reorder, flags, delete")
+    p.add_argument("action", choices=["list", "inspect", "add", "add-fx", "add-audio-fx", "set", "set-kf", "split", "duplicate", "copy-fx", "copy-style", "parent", "parent-weight", "auto-orient", "loop", "flip", "fit", "crop", "trim", "reorder", "flags", "delete"])
     p.add_argument("scene", help="Input scene .xml")
     p.add_argument("-o", "--out", default=None, help="Output .xml (defaults to in-place overwrite)")
     p.add_argument("--id", type=int, default=None, help="Target/source/explicit layer ID")
@@ -3163,9 +3112,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--prop-type", default=None, help="Optional XML property type override (float, vec2, color, bool)")
     p.add_argument("--loop-mode", choices=["repeat", "pingpong", "off"], default="repeat")
     p.add_argument("--pause-ms", type=float, default=0.0)
-    p.add_argument("--preset", choices=list(MOTION_PRESETS), default=None, help="Built-in motion preset")
-    p.add_argument("--dur-frac", type=float, default=0.35)
-    p.add_argument("--keyflow", default="silk")
     p.add_argument("--axis", choices=["h", "v"], default="h", help="Flip axis")
     p.add_argument("--fit-mode", choices=["fit", "fill", "stretch"], default="fill")
     p.add_argument("--crop", default=None, help="Normalized mediaCrop: left,top,right,bottom")
@@ -3350,31 +3296,27 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_speedramp)
 
-    p = sub.add_parser("rig", help="Generate Multi-Null 3D Camera Dolly Rig or 2-Level Velocity Null Rig XML")
-    p.add_argument("--type", choices=["camera3d", "velocity"], default="camera3d")
+    p = sub.add_parser("rig", help="Generate a custom Multi-Null 3D Camera Dolly Rig from explicit waypoints")
+    p.add_argument("--type", choices=["camera3d"], default="camera3d")
     p.add_argument("--dur", type=float, default=10.0)
     p.add_argument("--width", type=int, default=1080)
     p.add_argument("--height", type=int, default=1080)
-    p.add_argument("--preset", default="smooth", help="Keyflow preset name")
-    p.add_argument("--choreography", choices=list(CAMERA_CHOREOGRAPHIES), default=None, help="Multi-shot 3D camera choreography archetype (orbit_thirds, whip_relay, editorial_drift, dutch_pendulum)")
-    p.add_argument("--move", choices=sorted(CAMERA_MOVE_PRESETS.keys()), default=None, help="Single 3D camera move preset")
-    p.add_argument("--sequence", default=None, help="Comma-separated multi-shot camera sequence across the timeline (e.g. 'crane-up,whip-right,vertigo,orbit')")
-    p.add_argument("--waypoints", default=None, help="For camera3d: 't:x,y,z,rot[,pitch,yaw,fov];...'")
+    p.add_argument("--preset", default="smooth", help="Keyflow easing curve for custom camera waypoints")
+    p.add_argument("--waypoints", required=True, help="Explicit camera waypoints: 't:x,y,z,rot[,pitch,yaw,fov];...'")
     p.add_argument("--fov", type=float, default=45.0)
     p.add_argument("--camera-z", type=float, default=-1250.0)
-    p.add_argument("--shake", choices=["none", "subtle", "impact", "handheld"], default="subtle", help="Camera shake profile (default: subtle)")
+    p.add_argument("--shake", choices=["none", "impact"], default="none", help="Optional transient cut impact shake (default: none)")
     p.add_argument("--rack-focus", default=None, help="Comma-separated focus distances for animated rack-focus blur (e.g. '900,1250,1650')")
     p.add_argument("--focus-strength", type=float, default=None, help="Manual <focus-blur><strength> value (e.g. 0.35)")
     p.add_argument("--focus-dof", type=float, default=None, help="Manual <focus-blur><depth-of-field> range (e.g. 320.0)")
     p.add_argument("--focus-distance", type=float, default=None, help="Manual <focus-blur><distance> focal plane (e.g. 1400.0)")
+    p.add_argument("--with-focus-blur", action="store_true", help="Enable camera <focus-blur> DOF (off by default)")
     p.add_argument("--fog", action="store_true", help="Enable 3D depth <fog> on the camera")
     p.add_argument("--fog-color", default=None, help="3D <fog> ARGB hex color (e.g. '#ff0a0a12'; auto-enables fog)")
     p.add_argument("--fog-near", type=float, default=None, help="3D <fog><near-z> distance where fog begins (auto-enables fog)")
     p.add_argument("--fog-far", type=float, default=None, help="3D <fog><far-z> distance where fog reaches full opacity (auto-enables fog)")
     p.add_argument("--no-shake", action="store_true")
     p.add_argument("--no-focus-blur", action="store_true")
-    p.add_argument("--beats-json", default=None, help="For velocity: JSON from `amx beats`")
-    p.add_argument("--beats-ms", default=None, help="For velocity: comma-separated ms e.g. '0,500,1000,1500'")
     p.add_argument("--base-id", type=int, default=200)
     p.add_argument("-o", "--out", default=None)
     p.add_argument("--json", action="store_true")
@@ -3540,10 +3482,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_sfx_sync)
 
-    p = sub.add_parser("vector-gen", help="Generate audio-driven waveform SVGs or precision editorial vector frames (editorial_grid, film_frame, crop_marks)")
+    p = sub.add_parser("vector-gen", help="Generate real audio-driven RMS waveform SVGs ready for add-svg")
     p.add_argument("-o", "--out", required=True, help="Output .svg file path")
-    p.add_argument("--kind", choices=list(VECTOR_GEN_KINDS), default="waveform", help="Vector kind: waveform, editorial_grid, film_frame, or crop_marks")
-    p.add_argument("--audio", default=None, help="Audio/video file to extract real RMS waveform bars from")
+    p.add_argument("--kind", choices=list(VECTOR_GEN_KINDS), default="waveform", help="Vector kind: waveform")
+    p.add_argument("--audio", required=True, help="Audio/video file to extract real RMS waveform bars from")
     p.add_argument("--width", type=int, default=1080)
     p.add_argument("--height", type=int, default=240)
     p.add_argument("--color", default="#ffffffff", help="Hex color (#RRGGBB or #AARRGGBB)")
