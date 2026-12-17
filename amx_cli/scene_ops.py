@@ -3301,7 +3301,7 @@ BATCH_ACTION_SCHEMAS: Dict[str, Dict[str, Any]] = {
             "start_ms", "end_ms", "parent_id", "font_path", "font_size", "color", "gradient",
             "delay_ms", "anim_dur_ms", "from_rot_x", "from_rot_y", "from_rot_z",
             "from_x", "from_y", "from_z", "from_scale", "from_opacity", "ease",
-            "glossy_bevel", "motion_blur", "x", "y", "z", "rot_x", "rot_y", "rotation", "scale", "save_as",
+            "glossy_bevel", "deep_glow", "motion_blur", "x", "y", "z", "rot_x", "rot_y", "rotation", "scale", "save_as",
         ],
         "example": {
             "action": "add-3d-text",
@@ -3317,8 +3317,24 @@ BATCH_ACTION_SCHEMAS: Dict[str, Dict[str, Any]] = {
             "from_opacity": 0.0,
             "ease": "kf-overshoot",
             "glossy_bevel": True,
+            "deep_glow": True,
             "motion_blur": True,
             "save_as": "hero_word",
+        },
+    },
+    "set-frame-remap": {
+        "desc": "Apply a Keyflow-style curved non-linear time-remap speed-ramp (<embedScene><frame>) to an existing video <shape> (auto-wrapped into an <embedScene>) or an existing <embedScene>.",
+        "required": ["id", "keyframes"],
+        "optional": ["fps", "save_as"],
+        "example": {
+            "action": "set-frame-remap",
+            "id": "$clip1",
+            "keyframes": [
+                {"t": 0.0, "ms": 0},
+                {"t": 0.45, "ms": 2200, "ease": "kf-whip"},
+                {"t": 1.0, "ms": 3000, "ease": "kf-overshoot"},
+            ],
+            "save_as": "clip1_ramp",
         },
     },
 }
@@ -4085,6 +4101,114 @@ def apply_batch_ops(
                     for ci, ch_id in enumerate(char_ids):
                         saved_vars[f"{save_as}.c{ci}"] = ch_id
                 r = {"action": "add-3d-text", "id": word_id, "charIds": char_ids, "charCount": len(char_ids), "output": str(out_path)}
+            elif act == "set-frame-remap":
+                root_el = tree_mem.getroot()
+                target_id = int(op["id"])
+                kfs_in = op.get("keyframes") or []
+                if not isinstance(kfs_in, list) or len(kfs_in) < 2:
+                    raise ValueError("set-frame-remap requires 'keyframes' list with >= 2 entries (each with t and ms or frame)")
+                sc_fps = float(op.get("fps") or root_el.attrib.get("fps", 60))
+                target_el = None
+                parent_container = root_el
+                for cand_parent in [root_el] + list(root_el.iter("scene")):
+                    for ch in cand_parent:
+                        if ch.attrib.get("id") == str(target_id):
+                            target_el = ch
+                            parent_container = cand_parent
+                            break
+                    if target_el is not None:
+                        break
+                if target_el is None:
+                    raise ValueError(f"Layer id={target_id} not found for set-frame-remap")
+
+                parsed_frames: List[Tuple[float, float, Optional[str]]] = []
+                max_src_ms = 1000.0
+                for ki, kf_item in enumerate(kfs_in):
+                    tn = max(0.0, min(1.0, float(kf_item.get("t", ki / max(1, len(kfs_in) - 1)))))
+                    if "frame" in kf_item and kf_item["frame"] is not None:
+                        f_val = max(0.0, float(kf_item["frame"]))
+                        max_src_ms = max(max_src_ms, f_val * 1000.0 / max(1.0, sc_fps))
+                    else:
+                        ms_val = max(0.0, float(kf_item.get("ms", 0.0)))
+                        f_val = ms_val * sc_fps / 1000.0
+                        max_src_ms = max(max_src_ms, ms_val)
+                    ease_raw = kf_item.get("ease") or kf_item.get("e")
+                    ease_str = _resolve_easing_value(str(ease_raw)) if (ki > 0 and ease_raw) else None
+                    parsed_frames.append((tn, f_val, ease_str))
+                parsed_frames.sort(key=lambda x: x[0])
+
+                if target_el.tag == "embedScene":
+                    emb_el = target_el
+                    out_id = target_id
+                else:
+                    # Auto-wrap <shape fillVideo="..."> into <embedScene><frame>...<scene><shape .../></scene></embedScene>
+                    used_ids = _all_ids(root_el)
+                    inner_id = _next_id(used_ids)
+                    used_ids.add(inner_id)
+                    inner_total = max(1000, int(math.ceil(max_src_ms)) + 1000)
+                    sz_p = next((p for p in target_el.findall("property") if p.attrib.get("name") == "size"), None)
+                    sw_h = float(root_el.attrib.get("width", 1920)) * 0.5
+                    sh_h = float(root_el.attrib.get("height", 1080)) * 0.5
+                    if sz_p is not None and "value" in sz_p.attrib:
+                        sparts = [p.strip() for p in sz_p.attrib["value"].split(",")]
+                        if len(sparts) >= 2:
+                            sw_h, sh_h = float(sparts[0]), float(sparts[1])
+                    vw_i = max(16, int(round(sw_h * 2.0)))
+                    vh_i = max(16, int(round(sh_h * 2.0)))
+
+                    emb_attr = {
+                        "id": str(target_id),
+                        "label": target_el.attrib.get("label", f"Retimed {target_id}"),
+                        "startTime": target_el.attrib.get("startTime", "0"),
+                        "endTime": target_el.attrib.get("endTime", root_el.attrib.get("totalTime", "5000")),
+                        "fillType": "intrinsic",
+                    }
+                    for copy_k in ("parent", "blending", "hidden", "threeD"):
+                        if copy_k in target_el.attrib:
+                            emb_attr[copy_k] = target_el.attrib[copy_k]
+
+                    emb_el = ET.Element("embedScene", emb_attr)
+                    tr_orig = target_el.find("transform")
+                    if tr_orig is not None:
+                        emb_el.append(tr_orig)
+                        target_el.remove(tr_orig)
+                    for fx_orig in list(target_el.findall("effect")):
+                        emb_el.append(fx_orig)
+                        target_el.remove(fx_orig)
+
+                    sub_sc = ET.SubElement(emb_el, "scene", {
+                        "title": emb_attr["label"],
+                        "width": str(vw_i),
+                        "height": str(vh_i),
+                        "totalTime": str(inner_total),
+                        "fps": str(int(round(sc_fps))),
+                        "precompose": "dynamicResolution",
+                    })
+                    target_el.attrib["id"] = str(inner_id)
+                    target_el.attrib["startTime"] = "0"
+                    target_el.attrib["endTime"] = str(inner_total)
+                    for drop_k in ("parent", "blending", "hidden", "threeD", "inTime", "outTime", "speed"):
+                        target_el.attrib.pop(drop_k, None)
+                    in_tr = ET.Element("transform")
+                    ET.SubElement(in_tr, "location", {"value": f"{vw_i * 0.5:.2f},{vh_i * 0.5:.2f},0.00"})
+                    target_el.insert(0, in_tr)
+                    sub_sc.append(target_el)
+
+                    idx_pos = list(parent_container).index(target_el)
+                    parent_container.remove(target_el)
+                    parent_container.insert(idx_pos, emb_el)
+                    out_id = target_id
+
+                old_fr = emb_el.find("frame")
+                if old_fr is not None:
+                    emb_el.remove(old_fr)
+                fr_el = ET.SubElement(emb_el, "frame")
+                for ki, (tn, fv, es) in enumerate(parsed_frames):
+                    kfa = {"t": f"{tn:.6f}", "v": f"{fv:.4f}"}
+                    if ki > 0 and es:
+                        kfa["e"] = es
+                    ET.SubElement(fr_el, "kf", kfa)
+                r = {"action": "set-frame-remap", "id": out_id, "keyframes": len(parsed_frames), "output": str(out_path)}
             elif act == "auto-sfx":
                 from .creative_tools import sync_sfx_on_root
 

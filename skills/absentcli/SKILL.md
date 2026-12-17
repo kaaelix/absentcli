@@ -103,7 +103,7 @@ You must follow these constraints on every scene:
 - **Text `size` is AM points (`px = size * 3`):** `size="12.0"` renders at 36px; `size="24.0"` renders at 72px. Add `textMetrics="pixel"` to use raw pixels instead.
 - **3D depth sorting:** set `depthOrder="true"` on `<scene>` and `threeD="true"` on 2D layers whenever using `<camera>`, `<light>`, `<model>`, or 3D tilt/Z-position (details in [3d-camera-and-models.md](./references/3d-camera-and-models.md)).
 - **Outlined text requires two layers:** `<path-stroke>` paints on top of `<text>` fill. Stack an outline `<text>` layer underneath an identical fill-only `<text>` layer for crisp readable borders.
-- **Video layers (`fillVideo`):** pre-decode clips into `<media_dir>/<stem>_frames/` via `amx prep-video <mp4> --media-dir <dir>` when doing frame-exact video compositing or speedramps.
+- **Video layers (`fillVideo`):** `amx_render` decodes `.mp4`/`.mov`/`.mkv`/`.webm` frames natively on demand via FFmpeg (with `inTime`, `outTime`, `speed`, `loop`, and `<embedScene><frame>` curved speed-ramps). Pre-extracting `<stem>_frames/` via `amx prep-video` is optional and only needed for ultra-fast repeated renders of long clips.
 - **Color format:** 8-digit ARGB hex `#AARRGGBB` (`#ffffffff` = opaque white, `#ff000000` = opaque black).
 - **Draw order:** XML document order renders bottom-to-top; later elements draw on top of earlier ones.
 
@@ -146,13 +146,14 @@ amx layer add-audio-fx ./my_project/scene.xml -o ./my_project/scene.xml --id 900
 
 # Bulk declarative build from scratch (50-200+ layers, validated, 1 atomic write, zero raw XML)
 amx batch ./my_project/scene.xml ops.json --init --validate --media-dir ./my_project/assets
-# Test ops safely without writing disk, or inspect exact JSON keys for any of the 43 batch actions
+# Test ops safely without writing disk, or inspect exact JSON keys for any of the 44 batch actions
 amx batch ./my_project/scene.xml ops.json --dry-run --validate
 amx batch --list-actions
 amx batch --schema add-3d-text
+amx batch --schema set-frame-remap
 
-# Import or export Keyflow Android (.kf) projects (Beta) while maintaining AbsentMotion & Official Alight Motion compatibility
-amx import-kf ./edit.kf -o ./my_project/scene.xml --media-dir ./my_project/assets --amproj ./official_am.amproj --target alightmotion
+# Import or export Keyflow Android (.kf) projects while maintaining AbsentMotion & Official Alight Motion compatibility
+amx import-kf ./edit.kf -o ./my_project/scene.xml --media-dir ./my_project/assets --bloom --amproj ./official_am.amproj --target alightmotion
 amx export-kf ./my_project/scene.xml -o ./my_project/edit.kf --media-dir ./my_project/assets
 
 # Generate audio-driven waveform or editorial vector SVGs and sync restrained transition SFX
