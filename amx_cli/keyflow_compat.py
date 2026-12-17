@@ -928,8 +928,69 @@ def _translate_kf_fx_params(
                 lambda vx: vx * canvas_w if abs(vx) <= 3.0 else vx,
                 lambda vy: vy * canvas_h if abs(vy) <= 3.0 else vy,
             )
+    elif spec_id in ("rgb_split", "chromatic_aberration"):
+        _bind_scalar("strength", "strength", float(vals.get("strength", vals.get("amount", 0.0))), lambda v: max(-8.0, min(8.0, v / 100.0 if abs(v) > 4.0 else v)))
+        _bind_scalar("angle", "angle", float(vals.get("angle", 0.0)), lambda v: v)
+    elif spec_id == "zoom_blur":
+        _bind_scalar("amount", "zoom", float(vals.get("amount", vals.get("strength", 0.0))), lambda v: max(0.0, min(1.0, v / 100.0 if v > 1.5 else v)))
+        if "centerX" in vals or "centerY" in vals or "centerX" in fx_chan_kfs or "centerY" in fx_chan_kfs:
+            _bind_point("centerX", "centerY", "center", 0.5, 0.5, lambda vx: vx / canvas_w if abs(vx) > 2.0 else vx, lambda vy: vy / canvas_h if abs(vy) > 2.0 else vy)
+    elif spec_id == "vignette":
+        _bind_scalar("strength", "strength", float(vals.get("strength", vals.get("amount", 0.5))), lambda v: max(0.0, min(1.0, v / 100.0 if v > 1.5 else v)))
+        if "feather" in vals or "feather" in fx_chan_kfs:
+            _bind_scalar("feather", "feather", float(vals.get("feather", 0.5)), lambda v: max(0.01, min(1.0, v / 100.0 if v > 1.5 else v)))
+        if "size" in vals or "extent" in vals:
+            k_ext = "size" if "size" in vals else "extent"
+            _bind_scalar(k_ext, "extent", float(vals.get(k_ext, 0.85)), lambda v: max(0.05, min(2.0, v / 100.0 if v > 3.0 else v)))
+    elif spec_id in ("deep_glow", "outer_glow", "glow"):
+        if absent_key == "deepglow":
+            p_vals["style"] = "1.000000"
+            _bind_scalar("radius", "blur", float(vals.get("radius", vals.get("blur", 80.0))), lambda v: max(1.0, min(500.0, v * 120.0 if v <= 4.0 else v)))
+            _bind_scalar("exposure", "exposure", float(vals.get("exposure", 0.0)), lambda v: max(-6.0, min(6.0, v)))
+            _bind_scalar("intensity", "intensity", float(vals.get("intensity", 1.0)), lambda v: max(0.0, min(10.0, v)))
+            _bind_scalar("threshold", "threshold", float(vals.get("threshold", 0.35)), lambda v: max(0.0, min(1.0, v)))
+            if any(k in vals for k in ("colorR", "colorG", "colorB")):
+                p_vals["tint"] = _rgb_floats_to_hex(vals.get("colorR", 1.0), vals.get("colorG", 0.9), vals.get("colorB", 0.8))
+                p_vals["tintAmount"] = "0.650000"
+        elif absent_key == "glow":
+            _bind_scalar("radius", "radius", float(vals.get("radius", 32.0)), lambda v: max(0.0, min(300.0, v * 100.0 if v <= 3.0 else v)))
+            _bind_scalar("alpha", "alpha", float(vals.get("opacity", vals.get("alpha", 1.0))), lambda v: max(0.0, min(1.0, v)))
+            if any(k in vals for k in ("colorR", "colorG", "colorB")):
+                p_vals["color"] = _rgb_floats_to_hex(vals.get("colorR", 1.0), vals.get("colorG", 1.0), vals.get("colorB", 1.0))
+    elif spec_id == "drop_shadow":
+        _bind_scalar("blur", "blur", float(vals.get("blur", vals.get("softness", 12.0))), lambda v: max(0.0, min(300.0, v)))
+        _bind_scalar("opacity", "opacity", float(vals.get("opacity", 0.6)), lambda v: max(0.0, min(1.0, v / 100.0 if v > 1.001 else v)))
+        _bind_scalar("offsetX", "x", float(vals.get("offsetX", vals.get("x", 12.0))), lambda v: v)
+        _bind_scalar("offsetY", "y", float(vals.get("offsetY", vals.get("y", 12.0))), lambda v: v)
+        if any(k in vals for k in ("colorR", "colorG", "colorB")):
+            p_vals["color"] = _rgb_floats_to_hex(vals.get("colorR", 0.0), vals.get("colorG", 0.0), vals.get("colorB", 0.0))
+    elif spec_id in ("mosaic", "pixelate"):
+        _bind_scalar("blockSize", "blockSize", float(vals.get("blockSize", vals.get("size", 20.0))), lambda v: max(1.0, min(500.0, v * 100.0 if v <= 2.0 else v)))
+    elif spec_id == "posterize":
+        _bind_scalar("levels", "levels", float(vals.get("levels", 8.0)), lambda v: max(2.0, min(255.0, v)))
+    elif spec_id in ("film_grain", "noise"):
+        _bind_scalar("amount", "amount", float(vals.get("amount", vals.get("strength", 0.25))), lambda v: max(0.0, min(2.0, v / 100.0 if v > 2.0 else v)))
+    elif spec_id == "invert":
+        _bind_scalar("amount", "amount", float(vals.get("amount", vals.get("blend", 1.0))), lambda v: max(0.0, min(1.0, v / 100.0 if v > 1.001 else v)))
+    elif spec_id == "color_temperature":
+        _bind_scalar("temperature", "strength", float(vals.get("temperature", vals.get("strength", 0.0))), lambda v: max(-2.0, min(2.0, v / 100.0 if abs(v) > 2.5 else v)))
+    elif spec_id == "vibrance":
+        _bind_scalar("vibrance", "vibrance", float(vals.get("vibrance", 0.0)), lambda v: max(-1.0, min(2.0, v / 100.0 if abs(v) > 2.5 else v)))
+        _bind_scalar("saturation", "saturation", float(vals.get("saturation", 0.0)), lambda v: max(-1.0, min(2.0, v / 100.0 if abs(v) > 2.5 else v)))
+    elif spec_id in ("swirl", "twirl"):
+        _bind_scalar("angle", "strength", float(vals.get("angle", vals.get("strength", 0.0))), lambda v: max(-2.0, min(2.0, v / 180.0 if abs(v) > 3.0 else v)))
+        _bind_scalar("radius", "radius", float(vals.get("radius", 0.5)), lambda v: max(0.05, min(2.0, v / 100.0 if v > 3.0 else v)))
+    elif spec_id in ("wave_warp", "spin_wave"):
+        _bind_scalar("height", "magnitude", float(vals.get("height", vals.get("magnitude", 0.0))), lambda v: max(0.0, min(100.0, v)))
+        _bind_scalar("width", "spacing", float(vals.get("width", vals.get("spacing", 20.0))), lambda v: max(1.0, min(200.0, v)))
+        _bind_scalar("direction", "angle", float(vals.get("direction", vals.get("angle", 0.0))), lambda v: v)
+        _bind_scalar("phase", "phase", float(vals.get("phase", 0.0)), lambda v: v)
+    elif spec_id == "box_blur":
+        _bind_scalar("radius", "strength", float(vals.get("radius", vals.get("strength", 0.0))), lambda v: max(0.0, min(2.0, v * 0.035 if v <= 10.0 else v / 65.0)))
+    elif spec_id == "mirror":
+        _bind_scalar("angle", "angle", float(vals.get("angle", 0.0)), lambda v: v)
     else:
-        # Generic schema-aware matching: map any matching parameter names automatically
+        # Generic schema-aware matching: map any matching parameter names automatically (and pin non-neutral angle/hue/stops defaults to 0 when omitted)
         sch = get_effect_schema(absent_key)
         if sch and sch.get("params"):
             valid_params = {p["id"]: p for p in sch["params"]}
@@ -1148,6 +1209,48 @@ def _intrinsic_layer_box(layer: Dict[str, Any], canvas_w: int, canvas_h: int) ->
     return 0.0, 0.0
 
 
+def _kf_points_to_svg_d(points: List[Any], closed: bool = True, box_w: float = 0.0, box_h: float = 0.0) -> str:
+    """Convert Keyflow Bezier/polygon point lists `[{x, y, inX, inY, outX, outY}]` or `[[x, y]]` into centered SVG path `d`."""
+    if not points:
+        return ""
+    pts: List[Tuple[float, float, float, float, float, float]] = []
+    cx, cy = box_w * 0.5, box_h * 0.5
+    for pt in points:
+        if isinstance(pt, dict):
+            x = float(pt.get("x", 0.0)) - cx
+            y = float(pt.get("y", 0.0)) - cy
+            ix = float(pt.get("inX", pt.get("cp1x", x + cx))) - cx
+            iy = float(pt.get("inY", pt.get("cp1y", y + cy))) - cy
+            ox = float(pt.get("outX", pt.get("cp2x", x + cx))) - cx
+            oy = float(pt.get("outY", pt.get("cp2y", y + cy))) - cy
+            pts.append((x, y, ix, iy, ox, oy))
+        elif isinstance(pt, (list, tuple)) and len(pt) >= 2:
+            x = float(pt[0]) - cx
+            y = float(pt[1]) - cy
+            pts.append((x, y, x, y, x, y))
+    if not pts:
+        return ""
+    cmds = [f"M {pts[0][0]:.2f} {pts[0][1]:.2f}"]
+    n = len(pts)
+    limit = n if closed else (n - 1)
+    for i in range(limit):
+        p0 = pts[i]
+        p1 = pts[(i + 1) % n]
+        has_curve = (
+            abs(p0[4] - p0[0]) > 1e-3
+            or abs(p0[5] - p0[1]) > 1e-3
+            or abs(p1[2] - p1[0]) > 1e-3
+            or abs(p1[3] - p1[1]) > 1e-3
+        )
+        if has_curve:
+            cmds.append(f"C {p0[4]:.2f} {p0[5]:.2f} {p1[2]:.2f} {p1[3]:.2f} {p1[0]:.2f} {p1[1]:.2f}")
+        else:
+            cmds.append(f"L {p1[0]:.2f} {p1[1]:.2f}")
+    if closed:
+        cmds.append("Z")
+    return " ".join(cmds)
+
+
 def _apply_text_style_and_fill(
     el: ET.Element,
     content: Dict[str, Any],
@@ -1156,9 +1259,83 @@ def _apply_text_style_and_fill(
     char_cx_off: Optional[float] = None,
     char_box_w: Optional[float] = None,
     grad_overrides: Optional[Dict[str, float]] = None,
+    grad_kfs: Optional[Dict[str, List[Dict[str, Any]]]] = None,
+    in_ms: int = 0,
+    out_ms: int = 1000,
+    char_box_h: Optional[float] = None,
 ) -> None:
     grad = content.get("gradient")
-    if isinstance(grad, dict) and grad.get("enabled"):
+    has_anim_grad = False
+    if isinstance(grad, dict) and grad.get("enabled") and grad_kfs:
+        for gk in ("cx", "cy", "end", "angle"):
+            trk = grad_kfs.get(gk)
+            if trk and len(trk) >= 2:
+                v0 = _sample_kf_track(trk, float(in_ms), float(grad.get(gk, 50.0)))
+                v1 = _sample_kf_track(trk, float(out_ms), float(grad.get(gk, 50.0)))
+                if abs(v1 - v0) > 1e-2 or any(
+                    float(in_ms) + 1.0 < float(k.get("t", 0.0)) < float(out_ms) - 1.0
+                    for k in trk
+                ):
+                    has_anim_grad = True
+                    break
+
+    if isinstance(grad, dict) and grad.get("enabled") and has_anim_grad and grad_kfs:
+        # True keyframe-animated gradient via `absent.gradientoverlay` (100% supported in AbsentMotion & Official AM!)
+        el.attrib["fillType"] = "color"
+        ET.SubElement(el, "fillColor", {"value": "#ffffffff"})
+        gtype = str(grad.get("type", "LINEAR")).lower()
+        shape_choice = "1.000000" if gtype == "radial" else ("3.000000" if gtype == "sweep" else "0.000000")
+        sc = _int_to_argb_hex(grad.get("startColor"), "#ffffffff")
+        ec = _int_to_argb_hex(grad.get("endColor"), "#ff888888")
+        ref_w = float(word_w or content.get("width") or 400.0)
+        ref_h = float(char_box_h or content.get("height") or (float(content.get("fontSize") or 48.0) * px_per_unit * 1.25))
+        c_off = float(char_cx_off or 0.0)
+
+        off_val, off_kfs = _merge_kf_channels(
+            [
+                (grad_kfs.get("cx"), float(grad.get("cx", 50.0)), lambda vx, rw=ref_w, co=c_off: (vx / 100.0 - 0.5) * rw - co),
+                (grad_kfs.get("cy"), float(grad.get("cy", 50.0)), lambda vy, rh=ref_h: (vy / 100.0 - 0.5) * rh),
+            ],
+            in_ms,
+            out_ms,
+            lambda arr: f"{arr[0]:.4f},{arr[1]:.4f}",
+        )
+        sc_ratio = (ref_w / max(32.0, float(char_box_w))) if (word_w and char_box_w and char_box_w > 1.0) else 1.0
+        scl_val, scl_kfs = _merge_kf_channels(
+            [(grad_kfs.get("end"), float(grad.get("end", 100.0)), lambda ve, sr=sc_ratio: max(0.1, min(10.0, (ve / 100.0) * sr)))],
+            in_ms,
+            out_ms,
+            lambda arr: f"{arr[0]:.6f}",
+        )
+        ang_val, ang_kfs = _merge_kf_channels(
+            [(grad_kfs.get("angle"), float(grad.get("angle", 90.0)), lambda va: va)],
+            in_ms,
+            out_ms,
+            lambda arr: f"{arr[0]:.4f}",
+        )
+        go_vals = {
+            "color1": sc,
+            "color2": ec,
+            "shape": shape_choice,
+            "angle": ang_val,
+            "scale": scl_val,
+            "opacity": "1.000000",
+            "blend": "0.000000",
+            "offset": off_val,
+            "style": "0.000000",
+            "look": "0.000000",
+        }
+        go_kfs: Dict[str, List[Dict[str, str]]] = {}
+        if off_kfs:
+            go_kfs["offset"] = off_kfs
+        if scl_kfs:
+            go_kfs["scale"] = scl_kfs
+        if ang_kfs:
+            go_kfs["angle"] = ang_kfs
+        go_el = _build_effect_element("gradientoverlay", go_vals, go_kfs)
+        if go_el is not None:
+            el.append(go_el)
+    elif isinstance(grad, dict) and grad.get("enabled"):
         gov = grad_overrides or {}
         el.attrib["fillType"] = "gradient"
         gtype = str(grad.get("type", "LINEAR")).lower()
@@ -1762,6 +1939,33 @@ def import_kf_project(
             res["outTime"] = str(start_off_ms + (out_ms - in_ms))
         return res
 
+    def _is_curved_time_remap(lid: str, in_ms: int, out_ms: int) -> bool:
+        tr_kfs = time_remap_kfs.get(lid)
+        if not tr_kfs or len(tr_kfs) < 2:
+            return False
+        s_trk = sorted(tr_kfs, key=lambda item: float(item.get("t", 0.0)))
+        interior = [k for k in s_trk if float(in_ms) + 1.0 < float(k.get("t", 0.0)) < float(out_ms) - 1.0]
+        if interior:
+            return True
+        for k in s_trk:
+            if str(k.get("i", "LINEAR")).upper() in ("BEZIER", "HOLD"):
+                return True
+        return False
+
+    def _build_remap_frame_kfs(lid: str, in_ms: int, out_ms: int, start_off_ms: int) -> Tuple[str, List[Dict[str, str]], int]:
+        tr_kfs = time_remap_kfs.get(lid) or []
+        f_val, f_kfs = _merge_kf_channels(
+            [(tr_kfs, float(start_off_ms), lambda ms_v: max(0.0, float(ms_v) * float(fps) / 1000.0))],
+            in_ms,
+            out_ms,
+            lambda arr: f"{arr[0]:.4f}",
+        )
+        max_src_ms = max(
+            [float(start_off_ms) + float(out_ms - in_ms)]
+            + [float(k.get("v", 0.0)) for k in tr_kfs]
+        )
+        return f_val, f_kfs, max(1000, int(math.ceil(max_src_ms)) + 1000)
+
     def _emit_single_layer(
         container: ET.Element,
         layer: Dict[str, Any],
@@ -2003,22 +2207,61 @@ def import_kf_project(
             if not asset_name:
                 return
             is_img = ltype == "IMAGE" or asset_name.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".bmp"))
-            s_attr = dict(base_attr)
-            s_attr["fillType"] = "media"
-            s_attr["fillImage" if is_img else "fillVideo"] = asset_name
-            s_attr["mediaFillMode"] = "fill"
-            s_attr["s"] = ".rect"
             start_off = int(content.get("startOffsetMs") or 0)
             clip_timing = _resolve_clip_timing(lid, in_ms, out_ms, start_off) if not is_img else {}
-            s_attr.update(clip_timing)
-            el = ET.SubElement(container, "shape", s_attr)
-            uses_3d = _populate_transform(el, eff_layer, parent_kf, local_w, local_h, opacity_lids=opacity_chain)
-            if uses_3d or (has_any_3d and parent_kf):
-                el.attrib["threeD"] = "true"
             vw, vh = _intrinsic_layer_box(eff_layer, local_w, local_h)
-            ET.SubElement(el, "property", {"name": "size", "type": "vec2", "value": f"{vw * 0.5:.2f},{vh * 0.5:.2f}"})
-            _attach_layer_effects(el, eff_layer)
-            _finish_mask_fx(el)
+
+            if not is_img and ltype == "VIDEO" and _is_curved_time_remap(lid, in_ms, out_ms):
+                # True curved / multi-keyframe speed ramp via native AbsentMotion `<embedScene><frame>`!
+                f_val, f_kfs, inner_total_ms = _build_remap_frame_kfs(lid, in_ms, out_ms, start_off)
+                emb_attr = dict(base_attr)
+                emb_attr["fillType"] = "intrinsic"
+                el = ET.SubElement(container, "embedScene", emb_attr)
+                uses_3d = _populate_transform(el, eff_layer, parent_kf, local_w, local_h, opacity_lids=opacity_chain)
+                if uses_3d or (has_any_3d and parent_kf):
+                    el.attrib["threeD"] = "true"
+                fr_el = ET.SubElement(el, "frame", {} if f_kfs else {"value": f_val})
+                for kf in f_kfs:
+                    ET.SubElement(fr_el, "kf", kf)
+                _attach_layer_effects(el, eff_layer)
+                _finish_mask_fx(el)
+                sub_sc = ET.SubElement(el, "scene", {
+                    "title": f"Retimed: {label[:48]}",
+                    "width": str(int(round(vw))),
+                    "height": str(int(round(vh))),
+                    "totalTime": str(inner_total_ms),
+                    "fps": str(fps),
+                    "precompose": "dynamicResolution",
+                })
+                inner_id = next_id
+                next_id += 1
+                in_sh = ET.SubElement(sub_sc, "shape", {
+                    "id": str(inner_id),
+                    "label": label,
+                    "startTime": "0",
+                    "endTime": str(inner_total_ms),
+                    "fillType": "media",
+                    "fillVideo": asset_name,
+                    "mediaFillMode": "fill",
+                    "s": ".rect",
+                })
+                in_tr = ET.SubElement(in_sh, "transform")
+                ET.SubElement(in_tr, "location", {"value": f"{vw * 0.5:.2f},{vh * 0.5:.2f},0.00"})
+                ET.SubElement(in_sh, "property", {"name": "size", "type": "vec2", "value": f"{vw * 0.5:.2f},{vh * 0.5:.2f}"})
+            else:
+                s_attr = dict(base_attr)
+                s_attr["fillType"] = "media"
+                s_attr["fillImage" if is_img else "fillVideo"] = asset_name
+                s_attr["mediaFillMode"] = "fill"
+                s_attr["s"] = ".rect"
+                s_attr.update(clip_timing)
+                el = ET.SubElement(container, "shape", s_attr)
+                uses_3d = _populate_transform(el, eff_layer, parent_kf, local_w, local_h, opacity_lids=opacity_chain)
+                if uses_3d or (has_any_3d and parent_kf):
+                    el.attrib["threeD"] = "true"
+                ET.SubElement(el, "property", {"name": "size", "type": "vec2", "value": f"{vw * 0.5:.2f},{vh * 0.5:.2f}"})
+                _attach_layer_effects(el, eff_layer)
+                _finish_mask_fx(el)
 
             # Companion <audio> track on root <scene> for non-muted VIDEO clips (even when video eye icon is hidden for music-only playback!)
             if not is_img and ltype == "VIDEO" and asset_name not in explicit_audio_assets:
@@ -2071,8 +2314,20 @@ def import_kf_project(
                             break
 
             raw_stype = str(content.get("shapeType", "RECTANGLE")).upper()
+            raw_path_d = str(content.get("pathData") or content.get("svgPath") or content.get("d") or "").strip()
+            raw_points = content.get("points") or content.get("vertices") or content.get("pathPoints")
+            raw_contours = content.get("contours") or content.get("subPaths")
+            is_custom_path = bool(
+                raw_path_d
+                or (isinstance(raw_points, list) and len(raw_points) >= 2)
+                or (isinstance(raw_contours, list) and len(raw_contours) >= 1)
+                or ltype == "VECTOR"
+                or raw_stype in ("PATH", "CUSTOM", "BEZIER", "PEN", "VECTOR")
+            )
             cr = float(content.get("cornerRadius") or 0.0)
-            if ltype == "SOLID" or raw_stype in ("RECT", "RECTANGLE", "SQUARE"):
+            if is_custom_path:
+                s_attr["s"] = ".path"
+            elif ltype == "SOLID" or raw_stype in ("RECT", "RECTANGLE", "SQUARE"):
                 s_attr["s"] = ".roundrect" if cr > 0.5 else ".rect"
             elif raw_stype in ("CIRCLE", "ELLIPSE", "OVAL"):
                 s_attr["s"] = ".circle"
@@ -2102,7 +2357,31 @@ def import_kf_project(
             else:
                 ET.SubElement(el, "fillColor", {"value": fill_hex})
 
-            if s_attr["s"] in (".rect", ".roundrect", ".circle"):
+            if s_attr["s"] == ".path":
+                is_closed = bool(content.get("closed", content.get("isClosed", True)))
+                p_attr: Dict[str, str] = {"closed": "true" if is_closed else "false"}
+                if content.get("fillRule"):
+                    p_attr["fillRule"] = str(content["fillRule"]).lower()
+                d_str = raw_path_d
+                if not d_str and isinstance(raw_points, list) and len(raw_points) >= 2:
+                    d_str = _kf_points_to_svg_d(raw_points, closed=is_closed, box_w=sw_box, box_h=sh_box)
+                if d_str:
+                    p_attr["d"] = d_str
+                p_el = ET.SubElement(el, "path", p_attr)
+                if isinstance(raw_contours, list):
+                    for c_item in raw_contours:
+                        if isinstance(c_item, dict):
+                            cd = str(c_item.get("d") or c_item.get("pathData") or "").strip()
+                            if not cd and isinstance(c_item.get("points"), list):
+                                cd = _kf_points_to_svg_d(c_item["points"], closed=bool(c_item.get("closed", True)), box_w=sw_box, box_h=sh_box)
+                            if cd:
+                                ca = {"d": cd, "closed": "true" if c_item.get("closed", True) else "false"}
+                                if c_item.get("exclude"):
+                                    ca["exclude"] = "true"
+                                ET.SubElement(p_el, "contour", ca)
+                        elif isinstance(c_item, str) and c_item.strip():
+                            ET.SubElement(p_el, "contour", {"d": c_item.strip(), "closed": "true"})
+            elif s_attr["s"] in (".rect", ".roundrect", ".circle"):
                 ET.SubElement(el, "property", {"name": "size", "type": "vec2", "value": f"{sw_box * 0.5:.2f},{sh_box * 0.5:.2f}"})
                 if s_attr["s"] == ".roundrect":
                     ET.SubElement(el, "property", {"name": "cornerRadius", "type": "float", "value": f"{cr:.2f}"})
@@ -2281,6 +2560,10 @@ def import_kf_project(
                         char_cx_off=cx_off,
                         char_box_w=float(char_wrap_w),
                         grad_overrides=grad_ov,
+                        grad_kfs=grad_kfs_lookup.get(lid),
+                        in_ms=in_ms,
+                        out_ms=out_ms,
+                        char_box_h=px_fsize * 1.25,
                     )
                     ET.SubElement(ch_el, "content").text = ch
                     if wig_px > 0.5 or wig_py > 0.5:
@@ -2326,7 +2609,16 @@ def import_kf_project(
             uses_3d = _populate_transform(el, eff_layer, parent_kf, local_w, local_h, opacity_lids=opacity_chain)
             if uses_3d or (has_any_3d and parent_kf):
                 el.attrib["threeD"] = "true"
-            _apply_text_style_and_fill(el, content, px_per_unit, grad_overrides=grad_ov)
+            _apply_text_style_and_fill(
+                el,
+                content,
+                px_per_unit,
+                grad_overrides=grad_ov,
+                grad_kfs=grad_kfs_lookup.get(lid),
+                in_ms=in_ms,
+                out_ms=out_ms,
+                char_box_h=px_fsize * 1.25,
+            )
             ET.SubElement(el, "content").text = txt_str
 
             # 2D textAnimators -> native absent.texttransform (100% compatible with Official Alight Motion!)
@@ -2700,7 +2992,9 @@ def export_kf_project(
         opacity_map: Dict[str, str] = {}
         visibility_map: Dict[str, str] = {}
         blend_map: Dict[str, str] = {}
+        mask_mode_map: Dict[str, str] = {}
         motion_blur_map: Dict[str, str] = {}
+        volume_map: Dict[str, str] = {}
 
         kfPosX: Dict[str, List[Dict[str, Any]]] = {}
         kfPosY: Dict[str, List[Dict[str, Any]]] = {}
@@ -2711,6 +3005,8 @@ def export_kf_project(
         kfRotateX: Dict[str, List[Dict[str, Any]]] = {}
         kfRotateY: Dict[str, List[Dict[str, Any]]] = {}
         kfOpacity: Dict[str, List[Dict[str, Any]]] = {}
+        kfAnchorX: Dict[str, List[Dict[str, Any]]] = {}
+        kfAnchorY: Dict[str, List[Dict[str, Any]]] = {}
         kfChannels: Dict[str, Dict[str, List[Dict[str, Any]]]] = {}
         fx_out: Dict[str, List[Dict[str, Any]]] = {}
 
@@ -2725,36 +3021,228 @@ def export_kf_project(
             else:
                 markers.append(t_bm)
 
-        # Map XML layer IDs to Keyflow layer IDs
-        scene_children = [el for el in root if el.tag in ("shape", "text", "nullobj", "camera", "audio", "light", "model", "embedScene")]
-        xml_to_kf_id: Dict[str, str] = {}
-        for idx, el in enumerate(scene_children):
-            xid = el.attrib.get("id", str(idx + 1))
-            prefix = {
-                "nullobj": "null",
-                "camera": "cam",
-                "text": "text",
-                "audio": "aud",
-                "embedScene": "group",
-                "shape": "layer",
-            }.get(el.tag, el.tag)
-            xml_to_kf_id[xid] = f"{prefix}_{xid}"
+        # Pre-assign Keyflow IDs recursively across root and nested <embedScene><scene> layers
+        xml_to_kf_id: Dict[int, str] = {}
+        str_id_to_kf: Dict[str, str] = {}
+        id_counter = [0]
 
-        # Reverse XML bottom-to-top -> Keyflow top-to-bottom
-        for el in reversed(scene_children):
-            xid = el.attrib.get("id", "")
-            lid = xml_to_kf_id[xid]
-            in_ms = int(float(el.attrib.get("startTime", 0)))
-            out_ms = max(in_ms + 1, int(float(el.attrib.get("endTime", total_ms))))
+        def _register_ids(container_el: ET.Element) -> None:
+            for ch in container_el:
+                if ch.tag not in ("shape", "text", "nullobj", "camera", "audio", "light", "model", "embedScene"):
+                    continue
+                id_counter[0] += 1
+                xid = ch.attrib.get("id", str(id_counter[0]))
+                prefix = {
+                    "nullobj": "null",
+                    "camera": "cam",
+                    "text": "text",
+                    "audio": "aud",
+                    "embedScene": "group",
+                    "shape": "layer",
+                    "light": "light",
+                    "model": "model",
+                }.get(ch.tag, ch.tag)
+                kfid = f"{prefix}_{xid}"
+                xml_to_kf_id[id(ch)] = kfid
+                if xid not in str_id_to_kf:
+                    str_id_to_kf[xid] = kfid
+                if ch.tag == "embedScene":
+                    sub_sc = ch.find("scene")
+                    if sub_sc is not None:
+                        _register_ids(sub_sc)
+
+        _register_ids(root)
+
+        def _export_effect_to_kf(lid: str, eff: ET.Element, in_ms: int, out_ms: int) -> Optional[Dict[str, Any]]:
+            eid = eff.attrib.get("id", "")
+            short = eid[7:] if eid.startswith("absent.") else eid
+            if short == "backdrop":
+                return None
+            if short in ("motionblur", "shutterblur"):
+                motion_blur_map[lid] = "true"
+                return None
+            kf_spec = ABSENT_TO_KF_SPEC.get(short)
+            if not kf_spec:
+                return None
+            inst_id = str(uuid.uuid4())
+            vals_out: Dict[str, Any] = {}
+            props = {p.attrib.get("name", ""): p for p in eff.findall("property")}
+
+            def _p_float(name: str, default: float) -> float:
+                pel = props.get(name)
+                if pel is None:
+                    return default
+                if "value" in pel.attrib:
+                    return _parse_am_vec(pel.attrib["value"], 1, [default])[0]
+                kfs = pel.findall("kf")
+                if kfs:
+                    return _parse_am_vec(kfs[0].attrib.get("v", str(default)), 1, [default])[0]
+                return default
+
+            def _bind_rev(am_name: str, kf_name: str, default: float, fn: Callable[[float], float], comp: int = 0) -> None:
+                pel = props.get(am_name)
+                if pel is None:
+                    return
+                if "value" in pel.attrib:
+                    v0 = _parse_am_vec(pel.attrib["value"], comp + 1, [default] * (comp + 1))[comp]
+                    vals_out[kf_name] = round(fn(v0), 5)
+                kfs = _am_kfs_to_kf_channel(pel, comp, in_ms, out_ms, fn)
+                if kfs:
+                    vals_out[kf_name] = round(float(kfs[0]["v"]), 5)
+                    kfChannels.setdefault(f"fx:{inst_id}:{kf_name}", {})[lid] = kfs
+
+            def _hex_to_rgb_vals(hex_s: str, prefix: str = "color") -> None:
+                ci = _argb_hex_to_int(hex_s, 0xFFFFFFFF)
+                vals_out[f"{prefix}R"] = round(((ci >> 16) & 255) / 255.0, 4)
+                vals_out[f"{prefix}G"] = round(((ci >> 8) & 255) / 255.0, 4)
+                vals_out[f"{prefix}B"] = round((ci & 255) / 255.0, 4)
+
+            if kf_spec == "bevel_alpha":
+                _bind_rev("blur", "edgeThickness", 16.0, lambda v: v / 1.45)
+                _bind_rev("intensity", "lightIntensity", 0.78, lambda v: v / 0.78)
+                _bind_rev("angle", "lightAngle", 135.0, lambda v: v)
+            elif kf_spec == "gamma_exposure":
+                _bind_rev("stops", "exposure", 0.0, lambda v: v)
+                _bind_rev("gamma", "gamma", 1.0, lambda v: v)
+            elif kf_spec == "gaussian_blur":
+                _bind_rev("strength", "radius", 0.15, lambda v: v * 65.0)
+            elif kf_spec == "lens_blur":
+                _bind_rev("radius", "radius", 0.2, lambda v: v / 0.42)
+            elif kf_spec == "directional_blur":
+                _bind_rev("blurLength", "length", 0.0, lambda v: v)
+                _bind_rev("angle", "angle", 0.0, lambda v: v)
+            elif kf_spec == "radial_blur":
+                _bind_rev("sweep", "angle", 0.0, lambda v: v / 0.32)
+            elif kf_spec == "motion_tile":
+                mir = props["mirror"].attrib.get("value", "true") == "true" if "mirror" in props else True
+                vals_out["mirrorEdges"] = 1 if mir else 0
+                zm = _p_float("zoom", 1.0)
+                if abs(zm - 1.0) > 1e-3:
+                    vals_out["tileWidth"] = round(100.0 / max(0.05, zm), 2)
+                _bind_rev("offset", "phase", 0.0, lambda v: v * 360.0)
+            elif kf_spec == "hue_saturation":
+                _bind_rev("hue", "hue", 0.0, lambda v: v)
+                _bind_rev("saturation", "saturation", 1.0, lambda v: v - 1.0)
+                _bind_rev("lightness", "lightness", 0.0, lambda v: v)
+            elif kf_spec == "turbulent_displace":
+                _bind_rev("strength", "amount", 0.0, lambda v: v / 2.2)
+                _bind_rev("scale", "size", 1.0, lambda v: v / 8.0)
+                _bind_rev("evolution", "evolution", 0.0, lambda v: v * 360.0)
+            elif kf_spec == "circular_ripple":
+                _bind_rev("radius", "radius", 0.5, lambda v: v / 0.65)
+                _bind_rev("strength", "waveHeight", 0.0, lambda v: v / 1.2)
+                _bind_rev("frequency", "waveWidth", 15.0, lambda v: 3.0 / max(1.0, v))
+                _bind_rev("phase", "phase", 0.0, lambda v: v * 12.0)
+            elif kf_spec == "bulge":
+                _bind_rev("amount", "height", 0.0, lambda v: v)
+                _bind_rev("radius", "radius", 0.8, lambda v: v)
+                _bind_rev("center", "centerX", 0.5, lambda v: v, comp=0)
+                _bind_rev("center", "centerY", 0.5, lambda v: v, comp=1)
+            elif kf_spec == "squeeze":
+                _bind_rev("amount", "bend", 0.0, lambda v: v)
+            elif kf_spec == "oscillate":
+                dh = max(1.0, math.hypot(canvas_w, canvas_h) * 0.45)
+                _bind_rev("angle", "angle", 0.0, lambda v: v)
+                _bind_rev("frequency", "speed", 1.5, lambda v: v)
+                _bind_rev("magnitude", "strength", 0.0, lambda v, d=dh: v / d)
+            elif kf_spec == "light_sweep":
+                _bind_rev("width", "width", 90.0, lambda v: v / 450.0)
+                _bind_rev("intensity", "sweepIntensity", 1.0, lambda v: v)
+                _bind_rev("position", "centerX", 0.5, lambda v: v * 1.6 - 0.3)
+                _bind_rev("angle", "direction", 25.0, lambda v: v)
+            elif kf_spec == "lens_flare":
+                _bind_rev("brightness", "brightness", 0.85, lambda v: v / 0.85)
+                _bind_rev("radius", "scale", 0.22, lambda v: v / 0.22)
+                _bind_rev("center", "lightX", 0.5, lambda v: (v - 0.5) * 2.0, comp=0)
+                _bind_rev("center", "lightY", 0.5, lambda v: (v - 0.5) * 2.0, comp=1)
+                if "color" in props and "value" in props["color"].attrib:
+                    _hex_to_rgb_vals(props["color"].attrib["value"], "color")
+            elif kf_spec == "particular":
+                _bind_rev("rate", "rate", 40.0, lambda v: v)
+                _bind_rev("lifetime", "life", 3.0, lambda v: v * 1000.0)
+                _bind_rev("speed", "velocity", 0.0, lambda v: v)
+                _bind_rev("spread", "spread", 40.0, lambda v: v)
+                _bind_rev("gravity", "gravity", 0.0, lambda v: v)
+                _bind_rev("wind", "windX", 0.0, lambda v: v)
+                _bind_rev("swirl", "turbulence", 18.0, lambda v: v)
+                _bind_rev("size", "size", 1.0, lambda v: v * 32.0)
+                if "color" in props and "value" in props["color"].attrib:
+                    _hex_to_rgb_vals(props["color"].attrib["value"], "color")
+                if "color2" in props and "value" in props["color2"].attrib:
+                    _hex_to_rgb_vals(props["color2"].attrib["value"], "colorEnd")
+                vals_out["showSource"] = 0 if _p_float("layer", 0.0) >= 1.5 else 1
+            elif kf_spec == "unsharp_mask":
+                _bind_rev("amount", "amount", 0.5, lambda v: v * 250.0)
+                _bind_rev("blurRadius", "radius", 0.02, lambda v: v * 100.0)
+                _bind_rev("threshold", "threshold", 0.0, lambda v: v * 255.0)
+            elif kf_spec == "fill":
+                if "color" in props and "value" in props["color"].attrib:
+                    _hex_to_rgb_vals(props["color"].attrib["value"], "color")
+                _bind_rev("amount", "opacity", 1.0, lambda v: v)
+            elif kf_spec == "transform":
+                _bind_rev("scale", "scale", 1.0, lambda v: v)
+                _bind_rev("angle", "rotation", 0.0, lambda v: v)
+                _bind_rev("offset", "positionX", 0.0, lambda v: v / max(1.0, float(canvas_w)), comp=0)
+                _bind_rev("offset", "positionY", 0.0, lambda v: v / max(1.0, float(canvas_h)), comp=1)
+            elif kf_spec in ("rgb_split", "chromatic_aberration"):
+                _bind_rev("strength", "strength", 0.0, lambda v: v)
+                _bind_rev("angle", "angle", 0.0, lambda v: v)
+            elif kf_spec == "zoom_blur":
+                _bind_rev("zoom", "amount", 0.0, lambda v: v)
+                _bind_rev("center", "centerX", 0.5, lambda v: v, comp=0)
+                _bind_rev("center", "centerY", 0.5, lambda v: v, comp=1)
+            elif kf_spec == "vignette":
+                _bind_rev("strength", "strength", 0.5, lambda v: v)
+                _bind_rev("feather", "feather", 0.5, lambda v: v)
+                _bind_rev("extent", "size", 0.85, lambda v: v)
+            elif kf_spec == "deep_glow":
+                _bind_rev("blur", "radius", 60.0, lambda v: v)
+                _bind_rev("exposure", "exposure", 0.0, lambda v: v)
+                _bind_rev("intensity", "intensity", 1.0, lambda v: v)
+                _bind_rev("threshold", "threshold", 0.35, lambda v: v)
+            elif kf_spec == "drop_shadow":
+                _bind_rev("blur", "blur", 12.0, lambda v: v)
+                _bind_rev("opacity", "opacity", 0.6, lambda v: v)
+                _bind_rev("x", "offsetX", 12.0, lambda v: v)
+                _bind_rev("y", "offsetY", 12.0, lambda v: v)
+                if "color" in props and "value" in props["color"].attrib:
+                    _hex_to_rgb_vals(props["color"].attrib["value"], "color")
+            else:
+                for pname, pel in props.items():
+                    ptype = pel.attrib.get("type", "float")
+                    if ptype in ("float", "angle", "choice"):
+                        _bind_rev(pname, pname, 0.0, lambda v: v)
+                    elif ptype == "switch" and "value" in pel.attrib:
+                        vals_out[pname] = 1 if pel.attrib["value"] == "true" else 0
+
+            return {
+                "instanceId": inst_id,
+                "specId": kf_spec,
+                "enabled": eff.attrib.get("hidden") != "true",
+                "values": vals_out,
+            }
+
+        def _export_layer_el(
+            el: ET.Element,
+            time_offset_ms: int = 0,
+            group_kf_id: Optional[str] = None,
+        ) -> Optional[str]:
+            lid = xml_to_kf_id[id(el)]
+            in_ms = time_offset_ms + int(float(el.attrib.get("startTime", 0)))
+            out_ms = max(in_ms + 1, time_offset_ms + int(float(el.attrib.get("endTime", total_ms))))
             label = str(el.attrib.get("label", el.tag))
             parent_xml = el.attrib.get("parent")
-            parent_kf = xml_to_kf_id.get(parent_xml) if parent_xml else None
+            parent_kf = str_id_to_kf.get(parent_xml) if parent_xml else None
             is_3d = el.attrib.get("threeD") == "true" or el.tag in ("camera", "nullobj", "light", "model")
 
             if el.attrib.get("hidden") == "true":
                 visibility_map[lid] = "false"
             am_blend = el.attrib.get("blending", "normal")
-            if am_blend in AM_TO_KF_BLEND and am_blend != "normal":
+            if am_blend == "mask":
+                mask_mode_map[lid] = "Alpha"
+            elif am_blend == "exclude":
+                mask_mode_map[lid] = "Alpha Inverted"
+            elif am_blend in AM_TO_KF_BLEND and am_blend != "normal":
                 blend_map[lid] = AM_TO_KF_BLEND[am_blend]
 
             effs = el.findall("effect")
@@ -2764,20 +3252,80 @@ def export_kf_project(
             content: Dict[str, Any] = {}
             box_w, box_h = 200.0, 200.0
 
-            if el.tag == "audio":
+            # Unwrap curved `<embedScene><frame>` speed-ramp wrapper back into a single Keyflow `VIDEO` with `time:remap`!
+            if el.tag == "embedScene":
+                frame_el = el.find("frame")
+                sub_sc = el.find("scene")
+                sub_children = [
+                    c for c in (sub_sc if sub_sc is not None else [])
+                    if c.tag in ("shape", "text", "nullobj", "camera", "audio", "light", "model", "embedScene")
+                ]
+                if frame_el is not None and len(sub_children) == 1 and sub_children[0].attrib.get("fillVideo"):
+                    vid_el = sub_children[0]
+                    vid_u = vid_el.attrib.get("fillVideo", "")
+                    ap = _find_asset(vid_u)
+                    aname = ap.name if ap else Path(vid_u).name
+                    if ap:
+                        bundled_media[aname] = ap
+                    box_w = float(sub_sc.attrib.get("width", canvas_w)) if sub_sc is not None else float(canvas_w)
+                    box_h = float(sub_sc.attrib.get("height", canvas_h)) if sub_sc is not None else float(canvas_h)
+                    sub_fps = float(sub_sc.attrib.get("fps", fps)) if sub_sc is not None else float(fps)
+                    ltype = "VIDEO"
+                    content = {
+                        "kind": "VIDEO",
+                        "assetPath": f"keyflow:/asset/{aname}",
+                        "originalWidth": int(round(box_w)),
+                        "originalHeight": int(round(box_h)),
+                        "durationMs": out_ms - in_ms,
+                        "startOffsetMs": 0,
+                        "endOffsetMs": 0,
+                    }
+                    tr_chan = _am_kfs_to_kf_channel(frame_el, 0, in_ms, out_ms, lambda f_idx, sf=sub_fps: f_idx * 1000.0 / max(1.0, sf))
+                    if tr_chan:
+                        kfChannels.setdefault("time:remap", {})[lid] = tr_chan
+                else:
+                    ltype = "GROUP"
+                    child_kf_ids: List[str] = []
+                    for ch in reversed(sub_children):
+                        cid = _export_layer_el(ch, time_offset_ms=in_ms, group_kf_id=lid)
+                        if cid:
+                            child_kf_ids.append(cid)
+                    content = {
+                        "kind": "GROUP",
+                        "childIds": child_kf_ids,
+                        "collapse": False,
+                        "cameraPassThrough": False,
+                    }
+                    box_w, box_h = 0.0, 0.0
+            elif el.tag == "audio":
                 src_uri = el.attrib.get("src", "")
                 ap = _find_asset(src_uri)
                 aname = ap.name if ap else Path(src_uri).name
                 if ap:
                     bundled_media[aname] = ap
                 ltype = "AUDIO"
+                in_t = int(float(el.attrib.get("inTime", 0)))
+                out_t = int(float(el.attrib.get("outTime", in_t + (out_ms - in_ms))))
+                spd = float(el.attrib.get("speed", 1.0))
                 content = {
                     "kind": "AUDIO",
                     "assetPath": f"keyflow:/asset/{aname}",
                     "durationMs": out_ms - in_ms,
                     "title": label,
-                    "startOffsetMs": int(float(el.attrib.get("inTime", 0))),
+                    "startOffsetMs": in_t,
                 }
+                if abs(spd - 1.0) > 1e-3 or in_t > 0:
+                    kfChannels.setdefault("time:remap", {})[lid] = [
+                        {"t": in_ms, "v": in_t, "i": "LINEAR"},
+                        {"t": out_ms, "v": out_t, "i": "LINEAR"},
+                    ]
+                gain_el = el.find("gain")
+                if gain_el is not None:
+                    g0 = _parse_am_vec(gain_el.attrib.get("value", "1.0"), 1, [1.0])[0]
+                    volume_map[lid] = f"{g0:.4f}"
+                    gkfs = _am_kfs_to_kf_channel(gain_el, 0, in_ms, out_ms, lambda g: g)
+                    if gkfs:
+                        kfChannels.setdefault("audio:volume", {})[lid] = gkfs
             elif el.tag == "nullobj":
                 ltype = "NULL"
                 content = {"kind": "NULL"}
@@ -2789,6 +3337,30 @@ def export_kf_project(
                 zoom = math.tan(math.radians(30.0)) / max(0.05, math.tan(math.radians(max(5.0, min(160.0, fov_deg)) * 0.5)))
                 content = {"kind": "CAMERA", "zoom": round(zoom, 4)}
                 box_w, box_h = 0.0, 0.0
+            elif el.tag == "light":
+                ltype = "LIGHT"
+                lprops = {p.attrib.get("name", ""): p.attrib.get("value", "") for p in el.findall("property")}
+                content = {
+                    "kind": "LIGHT",
+                    "lightType": str(el.attrib.get("type", "point")).upper(),
+                    "color": _argb_hex_to_int(lprops.get("color", "#ffffffff")),
+                    "intensity": float(lprops.get("intensity", 1.2) or 1.2),
+                }
+                box_w, box_h = 0.0, 0.0
+            elif el.tag == "model":
+                ltype = "MODEL"
+                src_uri = el.attrib.get("src", "")
+                ap = _find_asset(src_uri)
+                aname = ap.name if ap else Path(src_uri).name
+                if ap:
+                    bundled_media[aname] = ap
+                mprops = {p.attrib.get("name", ""): p.attrib.get("value", "") for p in el.findall("property")}
+                content = {
+                    "kind": "MODEL",
+                    "assetPath": f"keyflow:/asset/{aname}",
+                    "size": float(mprops.get("size", 240.0) or 240.0),
+                }
+                box_w, box_h = 200.0, 200.0
             elif has_backdrop:
                 ltype = "ADJUSTMENT"
                 content = {"kind": "ADJUSTMENT", "affectsAllBelow": True, "targetLayerIds": []}
@@ -2809,16 +3381,25 @@ def export_kf_project(
                 box_w, box_h = est_w, est_h
                 fc_el = el.find("fillColor")
                 col_int = _argb_hex_to_int(fc_el.attrib.get("value", "#ffffffff") if fc_el is not None else "#ffffffff")
+                bd_el = el.find("border")
+                st_col, st_w = 0, 0.0
+                if bd_el is not None and bd_el.attrib.get("enabled") != "false":
+                    bc = bd_el.find("color")
+                    bs = bd_el.find("size")
+                    if bc is not None:
+                        st_col = _argb_hex_to_int(bc.attrib.get("value", "#ff000000"))
+                    if bs is not None:
+                        st_w = round(_parse_am_vec(bs.attrib.get("value", "0"), 1, [0.0])[0] / (px_per_unit * 0.5), 3)
                 content = {
                     "kind": "TEXT",
                     "text": txt_val,
                     "fontSize": round(kf_sz, 3),
                     "color": col_int,
-                    "strokeColor": 0,
-                    "strokeWidth": 0,
-                    "fontWeight": 400,
+                    "strokeColor": st_col,
+                    "strokeWidth": st_w,
+                    "fontWeight": int(float(el.attrib.get("_fontWeight", 400))),
                     "textAlign": str(el.attrib.get("align", "center")).upper(),
-                    "fontStyle": "NORMAL",
+                    "fontStyle": "ITALIC" if el.attrib.get("_fontItalic") == "true" else "NORMAL",
                     "width": int(round(box_w)),
                     "height": int(round(box_h)),
                     "lineHeight": 1.2,
@@ -2839,8 +3420,8 @@ def export_kf_project(
                         "end": 100,
                     }
             elif el.tag == "shape":
-                sz_prop = next((p for p in el.findall("property") if p.attrib.get("name") == "size"), None)
-                hw_hh = _parse_am_vec(sz_prop.attrib.get("value", f"{canvas_w/2},{canvas_h/2}") if sz_prop is not None else f"{canvas_w/2},{canvas_h/2}", 2, [canvas_w / 2.0, canvas_h / 2.0])
+                sprops = {p.attrib.get("name", ""): p.attrib.get("value", "") for p in el.findall("property")}
+                hw_hh = _parse_am_vec(sprops.get("size", f"{canvas_w/2},{canvas_h/2}"), 2, [canvas_w / 2.0, canvas_h / 2.0])
                 box_w, box_h = hw_hh[0] * 2.0, hw_hh[1] * 2.0
                 if el.attrib.get("fillType") == "media":
                     vid_u = el.attrib.get("fillVideo")
@@ -2851,32 +3432,89 @@ def export_kf_project(
                     if ap:
                         bundled_media[aname] = ap
                     ltype = "VIDEO" if vid_u else "IMAGE"
+                    in_t = int(float(el.attrib.get("inTime", 0)))
+                    out_t = int(float(el.attrib.get("outTime", in_t + (out_ms - in_ms))))
+                    spd = float(el.attrib.get("speed", 1.0))
                     content = {
                         "kind": ltype,
                         "assetPath": f"keyflow:/asset/{aname}",
                         "originalWidth": int(round(box_w)),
                         "originalHeight": int(round(box_h)),
                         "durationMs": out_ms - in_ms,
-                        "startOffsetMs": int(float(el.attrib.get("inTime", 0))),
+                        "startOffsetMs": in_t,
                         "endOffsetMs": 0,
                     }
+                    if ltype == "VIDEO" and abs(spd - 1.0) > 1e-3:
+                        kfChannels.setdefault("time:remap", {})[lid] = [
+                            {"t": in_ms, "v": in_t, "i": "LINEAR"},
+                            {"t": out_ms, "v": out_t, "i": "LINEAR"},
+                        ]
                 else:
                     fc_el = el.find("fillColor")
                     col_int = _argb_hex_to_int(fc_el.attrib.get("value", "#ffffffff") if fc_el is not None else "#ffffffff")
+                    ps_el = el.find("path-stroke")
+                    st_col, st_w = 0, 0.0
+                    if ps_el is not None and ps_el.attrib.get("enabled") != "false":
+                        psc = ps_el.find("color")
+                        pss = ps_el.find("size")
+                        if psc is not None:
+                            st_col = _argb_hex_to_int(psc.attrib.get("value", "#ffffffff"))
+                        if pss is not None:
+                            st_w = round(_parse_am_vec(pss.attrib.get("value", "0"), 1, [0.0])[0], 3)
                     stype = el.attrib.get("s", ".rect")
-                    if stype == ".rect" and abs(box_w - canvas_w) < 4 and abs(box_h - canvas_h) < 4:
+                    if stype == ".path":
+                        ltype = "VECTOR"
+                        p_el = el.find("path")
+                        d_val = p_el.attrib.get("d", "") if p_el is not None else ""
+                        conts = [
+                            {
+                                "d": c.attrib.get("d", ""),
+                                "closed": c.attrib.get("closed", "true") != "false",
+                                **({"exclude": True} if c.attrib.get("exclude") == "true" else {}),
+                            }
+                            for c in (p_el.findall("contour") if p_el is not None else [])
+                            if c.attrib.get("d")
+                        ]
+                        content = {
+                            "kind": "VECTOR",
+                            "shapeType": "PATH",
+                            "pathData": d_val,
+                            "closed": (p_el.attrib.get("closed", "true") != "false") if p_el is not None else True,
+                            **({"fillRule": p_el.attrib["fillRule"]} if (p_el is not None and p_el.attrib.get("fillRule")) else {}),
+                            **({"contours": conts} if conts else {}),
+                            "width": int(round(box_w)),
+                            "height": int(round(box_h)),
+                            "fillColor": col_int,
+                            "strokeColor": st_col,
+                            "strokeWidth": st_w,
+                        }
+                    elif stype == ".rect" and abs(box_w - canvas_w) < 4 and abs(box_h - canvas_h) < 4 and st_w <= 0.01:
                         ltype = "SOLID"
                         content = {"kind": "SOLID", "color": col_int, "width": int(round(box_w)), "height": int(round(box_h))}
                     else:
                         ltype = "SHAPE"
+                        kf_stype = {
+                            ".circle": "CIRCLE",
+                            ".ellipse": "CIRCLE",
+                            ".star": "STAR",
+                            ".poly": "POLYGON",
+                            ".arc": "ARC",
+                        }.get(stype, "RECTANGLE")
+                        if stype == ".poly" and abs(float(sprops.get("sideCount", 6) or 6) - 3.0) < 0.1:
+                            kf_stype = "TRIANGLE"
+                        elif stype == ".arc" and sprops.get("closed") == "true":
+                            kf_stype = "PIE"
                         content = {
                             "kind": "SHAPE",
-                            "shapeType": "CIRCLE" if stype in (".circle", ".ellipse") else ("STAR" if stype == ".star" else "RECTANGLE"),
+                            "shapeType": kf_stype,
                             "width": int(round(box_w)),
                             "height": int(round(box_h)),
                             "fillColor": col_int,
-                            "strokeColor": 0,
-                            "strokeWidth": 0,
+                            "strokeColor": st_col,
+                            "strokeWidth": st_w,
+                            "cornerRadius": float(sprops.get("cornerRadius", 0.0) or 0.0),
+                            "pointCount": int(round(float(sprops.get("pointCount", sprops.get("sideCount", 5)) or 5))),
+                            "sweepAngle": float(sprops.get("endAngle", 270.0) or 270.0),
                         }
             else:
                 ltype = "NULL"
@@ -2894,6 +3532,8 @@ def export_kf_project(
             }
             if parent_kf:
                 layer_entry["parentId"] = parent_kf
+            if group_kf_id:
+                layer_entry["groupId"] = group_kf_id
             if is_3d:
                 layer_entry["is3D"] = True
             kf_layers.append(layer_entry)
@@ -2905,16 +3545,28 @@ def export_kf_project(
                 base_cy = 0.0 if parent_kf else canvas_h * 0.5
                 cam_z_bias = -default_focal if ltype == "CAMERA" else 0.0
 
+                piv_el = tr.find("pivot") if tr is not None else None
+                piv_v = _parse_am_vec(piv_el.attrib.get("value", "0,0") if piv_el is not None else "0,0", 2, [0.0, 0.0])
+                ax0 = 0.5 + (piv_v[0] / box_w if box_w > 1.0 else 0.0)
+                ay0 = 0.5 + (piv_v[1] / box_h if box_h > 1.0 else 0.0)
+                anchorX_map[lid] = f"{ax0:.4f}"
+                anchorY_map[lid] = f"{ay0:.4f}"
+                if piv_el is not None and box_w > 1.0 and box_h > 1.0:
+                    kax = _am_kfs_to_kf_channel(piv_el, 0, in_ms, out_ms, lambda px, bw=box_w: 0.5 + px / bw)
+                    kay = _am_kfs_to_kf_channel(piv_el, 1, in_ms, out_ms, lambda py, bh=box_h: 0.5 + py / bh)
+                    if kax:
+                        kfAnchorX[lid] = kax
+                    if kay:
+                        kfAnchorY[lid] = kay
+
                 loc_el = tr.find("location") if tr is not None else None
                 loc_v = _parse_am_vec(loc_el.attrib.get("value", f"{base_cx},{base_cy},{cam_z_bias}") if loc_el is not None else f"{base_cx},{base_cy},{cam_z_bias}", 3, [base_cx, base_cy, cam_z_bias])
-                transformX[lid] = f"{loc_v[0] - base_cx - box_w * 0.5:.3f}"
-                transformY[lid] = f"{loc_v[1] - base_cy - box_h * 0.5:.3f}"
+                transformX[lid] = f"{loc_v[0] - base_cx - box_w * ax0:.3f}"
+                transformY[lid] = f"{loc_v[1] - base_cy - box_h * ay0:.3f}"
                 transformZ[lid] = f"{(loc_v[2] - cam_z_bias):.3f}"
-                anchorX_map[lid] = "0.5"
-                anchorY_map[lid] = "0.5"
 
-                kx = _am_kfs_to_kf_channel(loc_el, 0, in_ms, out_ms, lambda vx, bc=base_cx, bw=box_w: vx - bc - bw * 0.5)
-                ky = _am_kfs_to_kf_channel(loc_el, 1, in_ms, out_ms, lambda vy, bc=base_cy, bh=box_h: vy - bc - bh * 0.5)
+                kx = _am_kfs_to_kf_channel(loc_el, 0, in_ms, out_ms, lambda vx, bc=base_cx, bw=box_w, a=ax0: vx - bc - bw * a)
+                ky = _am_kfs_to_kf_channel(loc_el, 1, in_ms, out_ms, lambda vy, bc=base_cy, bh=box_h, a=ay0: vy - bc - bh * a)
                 kz = _am_kfs_to_kf_channel(loc_el, 2, in_ms, out_ms, lambda vz, cb=cam_z_bias: (vz - cb))
                 if kx:
                     kfPosX[lid] = kx
@@ -2929,8 +3581,11 @@ def export_kf_project(
                 if abs(sc_v[1] - sc_v[0]) > 1e-3:
                     scaleY_map[lid] = f"{sc_v[1] * 100.0:.3f}"
                 ksc = _am_kfs_to_kf_channel(sc_el, 0, in_ms, out_ms, lambda s: s * 100.0)
+                kscy = _am_kfs_to_kf_channel(sc_el, 1, in_ms, out_ms, lambda s: s * 100.0)
                 if ksc:
                     kfScale[lid] = ksc
+                if kscy and kscy != ksc:
+                    kfScaleY[lid] = kscy
 
                 rz_el = tr.find("rotation") if tr is not None else None
                 rz_v = _parse_am_vec(rz_el.attrib.get("value", "0") if rz_el is not None else "0", 1, [0.0])[0]
@@ -2958,51 +3613,20 @@ def export_kf_project(
                 if kop:
                     kfOpacity[lid] = kop
 
-            # Convert effects
+            # Convert effects (including animated effect keyframe channels into kfChannels!)
             layer_fx_list: List[Dict[str, Any]] = []
             for eff in effs:
-                eid = eff.attrib.get("id", "")
-                short = eid[7:] if eid.startswith("absent.") else eid
-                if short == "backdrop":
-                    continue
-                if short == "motionblur":
-                    motion_blur_map[lid] = "true"
-                    continue
-                kf_spec = ABSENT_TO_KF_SPEC.get(short)
-                if not kf_spec:
-                    continue
-                inst_id = str(uuid.uuid4())
-                vals_out: Dict[str, Any] = {}
-                props = {p.attrib.get("name", ""): p for p in eff.findall("property")}
-                if kf_spec == "bevel_alpha":
-                    blur_v = float(props["blur"].attrib.get("value", 22.0)) if "blur" in props and "value" in props["blur"].attrib else 22.0
-                    int_v = float(props["intensity"].attrib.get("value", 0.8)) if "intensity" in props and "value" in props["intensity"].attrib else 0.8
-                    vals_out = {"edgeThickness": round(blur_v / 2.2, 3), "lightIntensity": round(int_v, 3)}
-                elif kf_spec == "gamma_exposure":
-                    st_v = float(props["stops"].attrib.get("value", 0.7)) if "stops" in props and "value" in props["stops"].attrib else 0.7
-                    vals_out = {"exposure": round(2.0 ** st_v, 4)}
-                elif kf_spec == "gaussian_blur":
-                    str_v = float(props["strength"].attrib.get("value", 0.15)) if "strength" in props and "value" in props["strength"].attrib else 0.15
-                    vals_out = {"radius": round(str_v * 100.0, 2)}
-                elif kf_spec == "motion_tile":
-                    mir = props["mirror"].attrib.get("value", "false") == "true" if "mirror" in props else False
-                    zm = float(props["zoom"].attrib.get("value", 1.0)) if "zoom" in props and "value" in props["zoom"].attrib else 1.0
-                    vals_out = {"mirrorEdges": 1 if mir else 0, "outputWidth": round(zm * 100.0, 2), "outputHeight": round(zm * 100.0, 2)}
-                else:
-                    for pname, pel in props.items():
-                        if "value" in pel.attrib:
-                            try:
-                                vals_out[pname] = float(pel.attrib["value"])
-                            except ValueError:
-                                pass
-                layer_fx_list.append({
-                    "instanceId": inst_id,
-                    "specId": kf_spec,
-                    "enabled": eff.attrib.get("hidden") != "true",
-                    "values": vals_out,
-                })
+                fx_entry = _export_effect_to_kf(lid, eff, in_ms, out_ms)
+                if fx_entry is not None:
+                    layer_fx_list.append(fx_entry)
             if layer_fx_list:
                 fx_out[lid] = layer_fx_list
+            return lid
+
+        scene_children = [el for el in root if el.tag in ("shape", "text", "nullobj", "camera", "audio", "light", "model", "embedScene")]
+        # Reverse XML bottom-to-top -> Keyflow top-to-bottom
+        for el in reversed(scene_children):
+            _export_layer_el(el)
 
         ratio_str = "9:16" if canvas_h > canvas_w else ("1:1" if canvas_w == canvas_h else "16:9")
         now_ms = int(time.time() * 1000)
@@ -3043,13 +3667,13 @@ def export_kf_project(
             "blendMode": blend_map,
             "blendOpacity": {},
             "blendStrength": {},
-            "maskMode": {},
+            "maskMode": mask_mode_map,
             "motionBlur": motion_blur_map,
             "shutterAngle": 360 if motion_blur_map else 180,
             "backgroundColor": bg_int,
             "textPxPerUnit": px_per_unit,
             "markers": markers,
-            "volume": {},
+            "volume": volume_map,
             "gridVisible": False,
             "previewQuality": "Full",
             "groupSpanGates": True,
@@ -3062,8 +3686,8 @@ def export_kf_project(
             "kfRotateX": kfRotateX,
             "kfRotateY": kfRotateY,
             "kfOpacity": kfOpacity,
-            "kfAnchorX": {},
-            "kfAnchorY": {},
+            "kfAnchorX": kfAnchorX,
+            "kfAnchorY": kfAnchorY,
             "kfStrength": {},
             "kfChannels": kfChannels,
             "fx": fx_out,
