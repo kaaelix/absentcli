@@ -4133,7 +4133,7 @@ def apply_batch_ops(
                         f_val = ms_val * sc_fps / 1000.0
                         max_src_ms = max(max_src_ms, ms_val)
                     ease_raw = kf_item.get("ease") or kf_item.get("e")
-                    ease_str = _resolve_easing_value(str(ease_raw)) if (ki > 0 and ease_raw) else None
+                    ease_str = _resolve_easing_value(str(ease_raw), tn) if (ki > 0 and ease_raw) else None
                     parsed_frames.append((tn, f_val, ease_str))
                 parsed_frames.sort(key=lambda x: x[0])
 
