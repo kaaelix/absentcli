@@ -54,18 +54,251 @@ def _int_to_argb_hex(val: Any, default: str = "#ffffffff") -> str:
     return default
 
 
-def _argb_hex_to_int(hex_str: str, default: int = -1) -> int:
-    """Convert #AARRGGBB hex string to signed 32-bit Android/Kotlin ARGB Int (-2147483648..2147483647)."""
+def _argb_hex_to_int(hex_str: str, default: int = 0xFFFFFFFF) -> int:
+    """Convert #AARRGGBB hex string to unsigned 32-bit ARGB int (matching Keyflow optLong)."""
     s = str(hex_str or "").strip().lstrip("#")
     if len(s) == 6:
         s = "ff" + s
     if len(s) != 8:
         return default
     try:
-        v = int(s, 16) & 0xFFFFFFFF
-        return v - 0x100000000 if v >= 0x80000000 else v
+        return int(s, 16) & 0xFFFFFFFF
     except ValueError:
         return default
+
+
+def _svg_d_to_kf_contours(d_str: str, default_closed: bool = True) -> List[Dict[str, Any]]:
+    """Convert an SVG path `d` string into Keyflow `VECTOR` contours (`[{closed, v:[x,y,inX,inY,outX,outY,...]}]`)."""
+    import re as _re
+    tokens = _re.findall(r"[A-Za-z]|[-+]?(?:\d*\.\d+|\d+)(?:[eE][-+]?\d+)?", d_str or "")
+    if not tokens:
+        return []
+
+    contours: List[Dict[str, Any]] = []
+    # vertices stored as [x, y, in_dx, in_dy, out_dx, out_dy]
+    verts: List[List[float]] = []
+    closed_flag = default_closed
+    cx, cy = 0.0, 0.0
+    sx, sy = 0.0, 0.0
+    prev_cp2: Optional[tuple[float, float]] = None
+    prev_qcp: Optional[tuple[float, float]] = None
+
+    def _flush(is_closed: bool) -> None:
+        nonlocal verts
+        if not verts:
+            return
+        if is_closed and len(verts) > 1:
+            dx = verts[-1][0] - verts[0][0]
+            dy = verts[-1][1] - verts[0][1]
+            if (dx * dx + dy * dy) < 1e-4:
+                verts[0][2] = verts[-1][2]
+                verts[0][3] = verts[-1][3]
+                verts.pop()
+        flat: List[float] = []
+        for v in verts:
+            flat.extend([round(c, 3) for c in v])
+        contours.append({"closed": bool(is_closed), "v": flat})
+        verts = []
+
+    def _add_line(x: float, y: float) -> None:
+        nonlocal cx, cy
+        if not verts:
+            verts.append([cx, cy, 0.0, 0.0, 0.0, 0.0])
+        verts.append([x, y, 0.0, 0.0, 0.0, 0.0])
+        cx, cy = x, y
+
+    def _add_cubic(x1: float, y1: float, x2: float, y2: float, x: float, y: float) -> None:
+        nonlocal cx, cy, prev_cp2
+        if not verts:
+            verts.append([cx, cy, 0.0, 0.0, 0.0, 0.0])
+        verts[-1][4] = x1 - cx
+        verts[-1][5] = y1 - cy
+        verts.append([x, y, x2 - x, y2 - y, 0.0, 0.0])
+        cx, cy = x, y
+        prev_cp2 = (x2, y2)
+
+    def _add_arc(rx: float, ry: float, phi_deg: float, fA: float, fS: float, x2: float, y2: float) -> None:
+        nonlocal cx, cy, prev_cp2
+        x1, y1 = cx, cy
+        if abs(x1 - x2) < 1e-6 and abs(y1 - y2) < 1e-6:
+            return
+        rx, ry = abs(rx), abs(ry)
+        if rx < 1e-6 or ry < 1e-6:
+            _add_line(x2, y2)
+            return
+        phi = math.radians(phi_deg % 360.0)
+        cosphi, sinphi = math.cos(phi), math.sin(phi)
+        dx2 = (x1 - x2) * 0.5
+        dy2 = (y1 - y2) * 0.5
+        x1p = cosphi * dx2 + sinphi * dy2
+        y1p = -sinphi * dx2 + cosphi * dy2
+        lam = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry)
+        if lam > 1.0:
+            sl = math.sqrt(lam)
+            rx *= sl
+            ry *= sl
+        rx2, ry2 = rx * rx, ry * ry
+        x1p2, y1p2 = x1p * x1p, y1p * y1p
+        num = max(0.0, rx2 * ry2 - rx2 * y1p2 - ry2 * x1p2)
+        den = rx2 * y1p2 + ry2 * x1p2
+        fac = math.sqrt(num / den) if den > 1e-12 else 0.0
+        if (fA > 0.5) == (fS > 0.5):
+            fac = -fac
+        cxp = fac * rx * y1p / ry
+        cyp = -fac * ry * x1p / rx
+        cx_abs = cosphi * cxp - sinphi * cyp + (x1 + x2) * 0.5
+        cy_abs = sinphi * cxp + cosphi * cyp + (y1 + y2) * 0.5
+
+        def _vec_ang(ux: float, uy: float, vx: float, vy: float) -> float:
+            dot = max(-1.0, min(1.0, (ux * vx + uy * vy) / max(1e-12, math.hypot(ux, uy) * math.hypot(vx, vy))))
+            ang = math.acos(dot)
+            return -ang if (ux * vy - uy * vx) < 0.0 else ang
+
+        ux, uy = (x1p - cxp) / rx, (y1p - cyp) / ry
+        vx, vy = (-x1p - cxp) / rx, (-y1p - cyp) / ry
+        theta1 = _vec_ang(1.0, 0.0, ux, uy)
+        dtheta = _vec_ang(ux, uy, vx, vy)
+        if fS < 0.5 and dtheta > 0.0:
+            dtheta -= 2.0 * math.pi
+        elif fS >= 0.5 and dtheta < 0.0:
+            dtheta += 2.0 * math.pi
+        segs = max(1, int(math.ceil(abs(dtheta) / (math.pi * 0.5))))
+        delta = dtheta / segs
+        t = (4.0 / 3.0) * math.tan(delta * 0.25)
+        for s_i in range(segs):
+            a0 = theta1 + s_i * delta
+            a1 = a0 + delta
+            ca0, sa0 = math.cos(a0), math.sin(a0)
+            ca1, sa1 = math.cos(a1), math.sin(a1)
+            ep1x, ep1y = ca0 - t * sa0, sa0 + t * ca0
+            ep2x, ep2y = ca1 + t * sa1, sa1 - t * ca1
+            epx, epy = ca1, sa1
+            p1x = cosphi * (rx * ep1x) - sinphi * (ry * ep1y) + cx_abs
+            p1y = sinphi * (rx * ep1x) + cosphi * (ry * ep1y) + cy_abs
+            p2x = cosphi * (rx * ep2x) - sinphi * (ry * ep2y) + cx_abs
+            p2y = sinphi * (rx * ep2x) + cosphi * (ry * ep2y) + cy_abs
+            px = cosphi * (rx * epx) - sinphi * (ry * epy) + cx_abs
+            py = sinphi * (rx * epx) + cosphi * (ry * epy) + cy_abs
+            _add_cubic(p1x, p1y, p2x, p2y, px, py)
+        prev_cp2 = None
+
+    i = 0
+    cmd = ""
+    n_tok = len(tokens)
+    while i < n_tok:
+        tk = tokens[i]
+        if tk.isalpha():
+            cmd = tk
+            i += 1
+            if cmd in ("Z", "z"):
+                _flush(True)
+                cx, cy = sx, sy
+                prev_cp2 = None
+                prev_qcp = None
+                closed_flag = default_closed
+            continue
+        if not cmd:
+            i += 1
+            continue
+        rel = cmd.islower()
+        ucmd = cmd.upper()
+
+        def _f() -> float:
+            nonlocal i
+            val = float(tokens[i])
+            i += 1
+            return val
+
+        try:
+            if ucmd == "M":
+                if verts:
+                    _flush(False)
+                x, y = _f(), _f()
+                if rel and contours:
+                    x += cx
+                    y += cy
+                elif rel and not contours and (cx != 0.0 or cy != 0.0):
+                    x += cx
+                    y += cy
+                cx, cy = x, y
+                sx, sy = x, y
+                verts = [[cx, cy, 0.0, 0.0, 0.0, 0.0]]
+                prev_cp2 = None
+                prev_qcp = None
+                cmd = "l" if rel else "L"
+            elif ucmd == "L":
+                x, y = _f(), _f()
+                if rel:
+                    x += cx
+                    y += cy
+                _add_line(x, y)
+                prev_cp2 = None
+                prev_qcp = None
+            elif ucmd == "H":
+                x = _f() + (cx if rel else 0.0)
+                _add_line(x, cy)
+                prev_cp2 = None
+                prev_qcp = None
+            elif ucmd == "V":
+                y = _f() + (cy if rel else 0.0)
+                _add_line(cx, y)
+                prev_cp2 = None
+                prev_qcp = None
+            elif ucmd == "C":
+                x1, y1, x2, y2, x, y = _f(), _f(), _f(), _f(), _f(), _f()
+                if rel:
+                    x1 += cx; y1 += cy; x2 += cx; y2 += cy; x += cx; y += cy
+                _add_cubic(x1, y1, x2, y2, x, y)
+                prev_qcp = None
+            elif ucmd == "S":
+                x2, y2, x, y = _f(), _f(), _f(), _f()
+                if rel:
+                    x2 += cx; y2 += cy; x += cx; y += cy
+                if prev_cp2 is not None:
+                    x1, y1 = 2.0 * cx - prev_cp2[0], 2.0 * cy - prev_cp2[1]
+                else:
+                    x1, y1 = cx, cy
+                _add_cubic(x1, y1, x2, y2, x, y)
+                prev_qcp = None
+            elif ucmd == "Q":
+                qx, qy, x, y = _f(), _f(), _f(), _f()
+                if rel:
+                    qx += cx; qy += cy; x += cx; y += cy
+                x1 = cx + (2.0 / 3.0) * (qx - cx)
+                y1 = cy + (2.0 / 3.0) * (qy - cy)
+                x2 = x + (2.0 / 3.0) * (qx - x)
+                y2 = y + (2.0 / 3.0) * (qy - y)
+                _add_cubic(x1, y1, x2, y2, x, y)
+                prev_qcp = (qx, qy)
+                prev_cp2 = None
+            elif ucmd == "T":
+                x, y = _f(), _f()
+                if rel:
+                    x += cx; y += cy
+                if prev_qcp is not None:
+                    qx, qy = 2.0 * cx - prev_qcp[0], 2.0 * cy - prev_qcp[1]
+                else:
+                    qx, qy = cx, cy
+                x1 = cx + (2.0 / 3.0) * (qx - cx)
+                y1 = cy + (2.0 / 3.0) * (qy - cy)
+                x2 = x + (2.0 / 3.0) * (qx - x)
+                y2 = y + (2.0 / 3.0) * (qy - y)
+                _add_cubic(x1, y1, x2, y2, x, y)
+                prev_qcp = (qx, qy)
+                prev_cp2 = None
+            elif ucmd == "A":
+                rx, ry, phi_deg, fA, fS, x, y = _f(), _f(), _f(), _f(), _f(), _f(), _f()
+                if rel:
+                    x += cx; y += cy
+                _add_arc(rx, ry, phi_deg, fA, fS, x, y)
+                prev_qcp = None
+            else:
+                i += 1
+        except (IndexError, ValueError):
+            break
+    if verts:
+        _flush(False if not default_closed else closed_flag)
+    return contours
 
 
 def _rgb_floats_to_hex(r: Any, g: Any, b: Any, a: float = 1.0) -> str:
@@ -3776,6 +4009,7 @@ def export_kf_project(
             return {
                 "instanceId": inst_id,
                 "specId": kf_spec,
+                "name": kf_spec.replace("_", " ").title(),
                 "enabled": eff.attrib.get("hidden") != "true",
                 "values": vals_out,
             }
@@ -3793,8 +4027,7 @@ def export_kf_project(
             parent_kf = str_id_to_kf.get(parent_xml) if parent_xml else None
             is_3d = el.attrib.get("threeD") == "true" or el.tag in ("camera", "nullobj", "light", "model")
 
-            if el.attrib.get("hidden") == "true":
-                visibility_map[lid] = "false"
+            visibility_map[lid] = "false" if el.attrib.get("hidden") == "true" else "true"
             am_blend = el.attrib.get("blending", "normal")
             if am_blend == "mask":
                 mask_mode_map[lid] = "Alpha"
@@ -3904,21 +4137,21 @@ def export_kf_project(
                         kfChannels.setdefault("camera:zoom", {})[lid] = fkfs
                 fb_el = el.find("focus-blur")
                 if fb_el is not None and fb_el.attrib.get("enabled", "false").lower() == "true":
-                    content["dofEnabled"] = True
                     st_el = fb_el.find("strength")
                     dist_el = fb_el.find("distance")
+                    ap_val = 0.35
                     if st_el is not None:
                         s0 = _parse_am_vec(st_el.attrib.get("value", "0.35"), 1, [0.35])[0]
-                        content["aperture"] = round(s0, 4)
+                        ap_val = round(s0, 4)
                         skfs = _am_kfs_to_kf_channel(st_el, 0, in_ms, out_ms, lambda s: s)
                         if skfs:
                             kfChannels.setdefault("camera:aperture", {})[lid] = skfs
                     if dist_el is not None:
                         d0 = _parse_am_vec(dist_el.attrib.get("value", "1500.0"), 1, [1500.0])[0]
-                        content["focus"] = round(d0, 2)
                         dkfs = _am_kfs_to_kf_channel(dist_el, 0, in_ms, out_ms, lambda d: d)
                         if dkfs:
                             kfChannels.setdefault("camera:focus", {})[lid] = dkfs
+                    content["dof"] = {"enabled": True, "aperture": ap_val, "focusOffset": 0.0}
                 box_w, box_h = 0.0, 0.0
             elif el.tag == "light":
                 ltype = "LIGHT"
@@ -3938,7 +4171,7 @@ def export_kf_project(
                         kfChannels.setdefault(chan_name, {})[lid] = ikfs
                 box_w, box_h = 0.0, 0.0
             elif el.tag == "model":
-                ltype = "MODEL"
+                ltype = "MODEL3D"
                 src_uri = el.attrib.get("src", "")
                 ap = _find_asset(src_uri)
                 aname = ap.name if ap else Path(src_uri).name
@@ -3946,7 +4179,7 @@ def export_kf_project(
                     bundled_media[aname] = ap
                 mprops = {p.attrib.get("name", ""): p.attrib.get("value", "") for p in el.findall("property")}
                 content = {
-                    "kind": "MODEL",
+                    "kind": "MODEL3D",
                     "assetPath": f"keyflow:/asset/{aname}",
                     "size": float(mprops.get("size", 240.0) or 240.0),
                 }
@@ -4053,35 +4286,30 @@ def export_kf_project(
                             st_w = round(_parse_am_vec(pss.attrib.get("value", "0"), 1, [0.0])[0], 3)
                     stype = el.attrib.get("s", ".rect")
                     if stype == ".path":
-                        # Use standard Keyflow SHAPE layer/content enum so Keyflow Android never throws on unknown LayerType/ShapeType enum,
-                        # while preserving exact SVG pathData/contours for lossless round-trip back into absentcli.
-                        ltype = "SHAPE"
+                        ltype = "VECTOR"
                         p_el = el.find("path")
                         d_val = p_el.attrib.get("d", "") if p_el is not None else ""
-                        conts = [
-                            {
-                                "d": c.attrib.get("d", ""),
-                                "closed": c.attrib.get("closed", "true") != "false",
-                                **({"exclude": True} if c.attrib.get("exclude") == "true" else {}),
-                            }
-                            for c in (p_el.findall("contour") if p_el is not None else [])
-                            if c.attrib.get("d")
-                        ]
+                        is_closed_def = (p_el.attrib.get("closed", "true") != "false") if p_el is not None else True
+                        kf_contours: List[Dict[str, Any]] = []
+                        for c_el in (p_el.findall("contour") if p_el is not None else []):
+                            cd = c_el.attrib.get("d", "")
+                            if cd:
+                                kf_contours.extend(_svg_d_to_kf_contours(cd, c_el.attrib.get("closed", "true") != "false"))
+                        if not kf_contours and d_val:
+                            kf_contours = _svg_d_to_kf_contours(d_val, is_closed_def)
+                        raw_fr = (p_el.attrib.get("fillRule", "") if p_el is not None else "").lower()
+                        kf_fill_rule = "EVEN_ODD" if raw_fr in ("evenodd", "even_odd") else "NON_ZERO"
                         content = {
-                            "kind": "SHAPE",
-                            "shapeType": "CIRCLE" if (" A " in f" {d_val} " or " a " in f" {d_val} ") else "RECTANGLE",
-                            "pathData": d_val,
-                            "closed": (p_el.attrib.get("closed", "true") != "false") if p_el is not None else True,
-                            **({"fillRule": p_el.attrib["fillRule"]} if (p_el is not None and p_el.attrib.get("fillRule")) else {}),
-                            **({"contours": conts} if conts else {}),
+                            "kind": "VECTOR",
+                            "contours": kf_contours,
+                            "fillRule": kf_fill_rule,
+                            "strokeOutside": False,
                             "width": int(round(box_w)),
                             "height": int(round(box_h)),
                             "fillColor": col_int,
                             "strokeColor": st_col,
                             "strokeWidth": st_w,
-                            "cornerRadius": 0.0,
-                            "pointCount": 5,
-                            "sweepAngle": 270.0,
+                            "pathData": d_val,
                         }
                     elif stype == ".rect" and abs(box_w - canvas_w) < 4 and abs(box_h - canvas_h) < 4 and st_w <= 0.01:
                         ltype = "SOLID"
@@ -4089,16 +4317,15 @@ def export_kf_project(
                     else:
                         ltype = "SHAPE"
                         kf_stype = {
-                            ".circle": "CIRCLE",
-                            ".ellipse": "CIRCLE",
+                            ".circle": "ELLIPSE",
+                            ".ellipse": "ELLIPSE",
+                            ".roundrect": "ROUNDED_RECTANGLE",
                             ".star": "STAR",
                             ".poly": "POLYGON",
-                            ".arc": "ARC",
+                            ".arc": "RING",
                         }.get(stype, "RECTANGLE")
                         if stype == ".poly" and abs(float(sprops.get("sideCount", 6) or 6) - 3.0) < 0.1:
                             kf_stype = "TRIANGLE"
-                        elif stype == ".arc" and sprops.get("closed") == "true":
-                            kf_stype = "PIE"
                         content = {
                             "kind": "SHAPE",
                             "shapeType": kf_stype,
@@ -4109,6 +4336,8 @@ def export_kf_project(
                             "strokeWidth": st_w,
                             "cornerRadius": float(sprops.get("cornerRadius", 0.0) or 0.0),
                             "pointCount": int(round(float(sprops.get("pointCount", sprops.get("sideCount", 5)) or 5))),
+                            "innerRatio": 0.4,
+                            "ringThickness": 0.2,
                             "sweepAngle": float(sprops.get("endAngle", 270.0) or 270.0),
                         }
             else:
@@ -4156,9 +4385,10 @@ def export_kf_project(
 
                 loc_el = tr.find("location") if tr is not None else None
                 loc_v = _parse_am_vec(loc_el.attrib.get("value", f"{base_cx},{base_cy},{cam_z_bias}") if loc_el is not None else f"{base_cx},{base_cy},{cam_z_bias}", 3, [base_cx, base_cy, cam_z_bias])
-                transformX[lid] = f"{loc_v[0] - base_cx - box_w * ax0:.3f}"
-                transformY[lid] = f"{loc_v[1] - base_cy - box_h * ay0:.3f}"
-                transformZ[lid] = f"{(loc_v[2] - cam_z_bias):.3f}"
+                # Keyflow rj2oTU decodes transformX/Y/Z, scale/Y, rotate/X/Y via Kotlin toIntOrNull(10)!! (decimals throw NPE!)
+                transformX[lid] = str(int(round(loc_v[0] - base_cx - box_w * ax0)))
+                transformY[lid] = str(int(round(loc_v[1] - base_cy - box_h * ay0)))
+                transformZ[lid] = str(int(round(loc_v[2] - cam_z_bias)))
 
                 kx = _am_kfs_to_kf_channel(loc_el, 0, in_ms, out_ms, lambda vx, bc=base_cx, bw=box_w, a=ax0: vx - bc - bw * a)
                 ky = _am_kfs_to_kf_channel(loc_el, 1, in_ms, out_ms, lambda vy, bc=base_cy, bh=box_h, a=ay0: vy - bc - bh * a)
@@ -4172,9 +4402,9 @@ def export_kf_project(
 
                 sc_el = tr.find("scale") if tr is not None else None
                 sc_v = _parse_am_vec(sc_el.attrib.get("value", "1,1") if sc_el is not None else "1,1", 2, [1.0, 1.0])
-                scale_map[lid] = f"{sc_v[0] * 100.0:.3f}"
+                scale_map[lid] = str(int(round(sc_v[0] * 100.0)))
                 if abs(sc_v[1] - sc_v[0]) > 1e-3:
-                    scaleY_map[lid] = f"{sc_v[1] * 100.0:.3f}"
+                    scaleY_map[lid] = str(int(round(sc_v[1] * 100.0)))
                 ksc = _am_kfs_to_kf_channel(sc_el, 0, in_ms, out_ms, lambda s: s * 100.0)
                 kscy = _am_kfs_to_kf_channel(sc_el, 1, in_ms, out_ms, lambda s: s * 100.0)
                 if ksc:
@@ -4184,7 +4414,7 @@ def export_kf_project(
 
                 rz_el = tr.find("rotation") if tr is not None else None
                 rz_v = _parse_am_vec(rz_el.attrib.get("value", "0") if rz_el is not None else "0", 1, [0.0])[0]
-                rotate_map[lid] = f"{rz_v:.3f}"
+                rotate_map[lid] = str(int(round(rz_v)))
                 krz = _am_kfs_to_kf_channel(rz_el, 0, in_ms, out_ms, lambda r: r)
                 if krz:
                     kfRotate[lid] = krz
@@ -4192,8 +4422,8 @@ def export_kf_project(
                 tl_el = tr.find("tilt") if tr is not None else None
                 if tl_el is not None:
                     tl_v = _parse_am_vec(tl_el.attrib.get("value", "0,0"), 2, [0.0, 0.0])
-                    rotateX_map[lid] = f"{tl_v[0]:.3f}"
-                    rotateY_map[lid] = f"{tl_v[1]:.3f}"
+                    rotateX_map[lid] = str(int(round(tl_v[0])))
+                    rotateY_map[lid] = str(int(round(tl_v[1])))
                     krx = _am_kfs_to_kf_channel(tl_el, 0, in_ms, out_ms, lambda r: r)
                     kry = _am_kfs_to_kf_channel(tl_el, 1, in_ms, out_ms, lambda r: r)
                     if krx:
