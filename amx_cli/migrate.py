@@ -357,6 +357,12 @@ _AM_FALLBACK_LOWERING: Dict[str, Tuple[str, Dict[str, str], Dict[str, str]]] = {
     "beatglitch": ("randomdisplace", {}, {"magnitude": "25.000000"}),
     "textshake": ("textrandomizer", {}, {}),
     "textblips": ("textprogress", {}, {}),
+    "findedges": ("outline", {}, {}),
+    "matte": ("lumakey", {}, {}),
+    "pinch": ("bulge", {"strength": "amount", "radius": "radius", "center": "center"}, {}),
+    "stretchsegment": ("squeeze", {"stretch": "amount", "amount": "amount"}, {}),
+    "swirl": ("circularripple", {"strength": "strength", "radius": "radius"}, {}),
+    "zoomblur": ("radialblur", {"zoom": "sweep", "strength": "sweep"}, {}),
 }
 
 
