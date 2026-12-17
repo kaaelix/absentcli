@@ -4585,9 +4585,9 @@ def export_kf_project(
                         _fval = _parse_am_vec(_fp.attrib.get("value", "0"), 1, [0.0])[0]
                         if _fkfs and lid not in _kf_map:
                             _kf_map[lid] = _fkfs
-                            _base_map[lid] = str(round(float(_fkfs[0].get("v", _fval)), 3))
+                            _base_map[lid] = str(int(round(float(_fkfs[0].get("v", _fval)))))
                         elif abs(_fval) > 1e-3 and lid not in _kf_map and lid not in _base_map:
-                            _base_map[lid] = str(round(_fval, 3))
+                            _base_map[lid] = str(int(round(_fval)))
                     continue
                 if ltype in ("TEXT", "SHAPE") and eid_raw == "absent.rasterextrude":
                     d_prop = next((p for p in eff.findall("property") if p.attrib.get("name") == "depth"), None)

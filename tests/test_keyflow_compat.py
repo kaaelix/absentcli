@@ -198,6 +198,10 @@ class KeyflowCompatRegressionTests(unittest.TestCase):
             self.assertIn("layer_20", proj["kfRotateY"])
             kry = proj["kfRotateY"]["layer_20"]
             self.assertEqual([k["v"] for k in kry], [-78.0, 0.0, 12.0])
+            # Keyflow LNnFHqt->rj2oTU parses these 8 transform maps with Kotlin String.toIntOrNull(10)!!
+            for mkey in ("transformX", "transformY", "transformZ", "scale", "scaleY", "rotate", "rotateX", "rotateY"):
+                for lid, sval in (proj.get(mkey) or {}).items():
+                    self.assertRegex(str(sval), r"^-?\d+$", f"{mkey}[{lid}]={sval!r} must be base-10 integer string")
 
 
 if __name__ == "__main__":
