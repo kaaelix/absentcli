@@ -942,21 +942,53 @@ def _translate_kf_fx_params(
         if "size" in vals or "extent" in vals:
             k_ext = "size" if "size" in vals else "extent"
             _bind_scalar(k_ext, "extent", float(vals.get(k_ext, 0.85)), lambda v: max(0.05, min(2.0, v / 100.0 if v > 3.0 else v)))
-    elif spec_id in ("deep_glow", "outer_glow", "glow"):
+    elif spec_id in ("deep_glow", "outer_glow", "glow", "soft_glow", "chromatic_glow"):
         if absent_key == "deepglow":
             p_vals["style"] = "1.000000"
-            _bind_scalar("radius", "blur", float(vals.get("radius", vals.get("blur", 80.0))), lambda v: max(1.0, min(500.0, v * 120.0 if v <= 4.0 else v)))
+            _bind_scalar("radius", "blur", float(vals.get("radius", vals.get("blur", 80.0))), lambda v: max(1.0, min(500.0, v * 115.0 if v <= 4.0 else v)))
             _bind_scalar("exposure", "exposure", float(vals.get("exposure", 0.0)), lambda v: max(-6.0, min(6.0, v)))
-            _bind_scalar("intensity", "intensity", float(vals.get("intensity", 1.0)), lambda v: max(0.0, min(10.0, v)))
-            _bind_scalar("threshold", "threshold", float(vals.get("threshold", 0.35)), lambda v: max(0.0, min(1.0, v)))
+            _bind_scalar("intensity", "intensity", float(vals.get("intensity", 1.0)), lambda v: max(0.0, min(10.0, v * 0.92)))
+            _bind_scalar("threshold", "threshold", float(vals.get("threshold", 0.35)), lambda v: max(0.0, min(1.0, v / 100.0 if v > 1.5 else v)))
+            if "falloff" in vals or "falloff" in fx_chan_kfs:
+                _bind_scalar("falloff", "falloff", float(vals.get("falloff", 0.5)), lambda v: max(0.0, min(1.0, v / 100.0 if v > 1.5 else v)))
+            if "knee" in vals or "softness" in vals:
+                k_kn = "knee" if "knee" in vals else "softness"
+                _bind_scalar(k_kn, "knee", float(vals.get(k_kn, 0.3)), lambda v: max(0.0, min(1.0, v / 100.0 if v > 1.5 else v)))
             if any(k in vals for k in ("colorR", "colorG", "colorB")):
                 p_vals["tint"] = _rgb_floats_to_hex(vals.get("colorR", 1.0), vals.get("colorG", 0.9), vals.get("colorB", 0.8))
                 p_vals["tintAmount"] = "0.650000"
-        elif absent_key == "glow":
-            _bind_scalar("radius", "radius", float(vals.get("radius", 32.0)), lambda v: max(0.0, min(300.0, v * 100.0 if v <= 3.0 else v)))
-            _bind_scalar("alpha", "alpha", float(vals.get("opacity", vals.get("alpha", 1.0))), lambda v: max(0.0, min(1.0, v)))
+        elif absent_key == "softglow":
+            _bind_scalar("radius", "diffusion", float(vals.get("radius", vals.get("diffusion", 0.15))), lambda v: max(0.0, min(2.0, v / 150.0 if v > 3.0 else v)))
+            _bind_scalar("intensity", "brightness", float(vals.get("intensity", vals.get("brightness", 1.0))), lambda v: max(0.0, min(2.0, v)))
+            _bind_scalar("threshold", "highlights", float(vals.get("threshold", vals.get("highlights", 0.5))), lambda v: max(0.0, min(1.0, v / 100.0 if v > 1.5 else v)))
+            if "opacity" in vals or "opacity" in fx_chan_kfs:
+                _bind_scalar("opacity", "opacity", float(vals.get("opacity", 1.0)), lambda v: max(0.0, min(1.0, v / 100.0 if v > 1.001 else v)))
             if any(k in vals for k in ("colorR", "colorG", "colorB")):
                 p_vals["color"] = _rgb_floats_to_hex(vals.get("colorR", 1.0), vals.get("colorG", 1.0), vals.get("colorB", 1.0))
+        elif absent_key == "glow":
+            _bind_scalar("radius", "radius", float(vals.get("radius", 32.0)), lambda v: max(0.0, min(400.0, v * 95.0 if v <= 4.0 else v)))
+            _bind_scalar("alpha", "alpha", float(vals.get("opacity", vals.get("alpha", vals.get("intensity", 0.8)))), lambda v: max(0.0, min(1.0, v / 100.0 if v > 1.001 else v)))
+            if "hardness" in vals or "hardness" in fx_chan_kfs:
+                _bind_scalar("hardness", "hardness", float(vals.get("hardness", 0.5)), lambda v: max(0.0, min(1.0, v / 100.0 if v > 1.5 else v)))
+            if any(k in vals for k in ("colorR", "colorG", "colorB")):
+                p_vals["color"] = _rgb_floats_to_hex(vals.get("colorR", 1.0), vals.get("colorG", 1.0), vals.get("colorB", 1.0))
+    elif spec_id == "brightness_contrast":
+        # Explicit neutral 0.0 pinning: AbsentMotion absent.brightnesscontrast defaults brightness=0.1, contrast=0.3 when omitted
+        _bind_scalar("brightness", "brightness", float(vals.get("brightness", 0.0)), lambda v: max(-1.0, min(1.0, v / 100.0 if abs(v) > 2.5 else v)))
+        _bind_scalar("contrast", "contrast", float(vals.get("contrast", 0.0)), lambda v: max(-1.0, min(5.0, v / 100.0 if abs(v) > 5.0 else v)))
+    elif spec_id in ("camera_shake", "shake", "wiggle"):
+        diag_half = math.hypot(canvas_w, canvas_h) * 0.45
+        m_key = "magnitude" if ("magnitude" in vals or "magnitude" in fx_chan_kfs) else ("amplitude" if ("amplitude" in vals or "amplitude" in fx_chan_kfs) else "strength")
+        f_key = "frequency" if ("frequency" in vals or "frequency" in fx_chan_kfs) else "speed"
+        _bind_scalar(m_key, "magnitude", float(vals.get(m_key, 0.04)), lambda v, dh=diag_half: max(0.0, min(2000.0, v * dh if abs(v) <= 2.5 else v)))
+        _bind_scalar(f_key, "frequency", float(vals.get(f_key, 2.0)), lambda v: max(0.0, min(16.0, v)))
+        if "angle" in vals or "angle" in fx_chan_kfs:
+            _bind_scalar("angle", "angle", float(vals.get("angle", 45.0)), lambda v: v)
+        if "evolution" in vals or "evolution" in fx_chan_kfs:
+            _bind_scalar("evolution", "evolution", float(vals.get("evolution", 0.0)), lambda v: max(0.0, min(2000.0, v)))
+        if "zShake" in vals or "zshake" in vals:
+            zk = "zShake" if "zShake" in vals else "zshake"
+            _bind_scalar(zk, "zshake", float(vals.get(zk, 0.0)), lambda v: max(0.0, min(2000.0, v)))
     elif spec_id == "drop_shadow":
         _bind_scalar("blur", "blur", float(vals.get("blur", vals.get("softness", 12.0))), lambda v: max(0.0, min(300.0, v)))
         _bind_scalar("opacity", "opacity", float(vals.get("opacity", 0.6)), lambda v: max(0.0, min(1.0, v / 100.0 if v > 1.001 else v)))
@@ -969,7 +1001,14 @@ def _translate_kf_fx_params(
     elif spec_id == "posterize":
         _bind_scalar("levels", "levels", float(vals.get("levels", 8.0)), lambda v: max(2.0, min(255.0, v)))
     elif spec_id in ("film_grain", "noise"):
-        _bind_scalar("amount", "amount", float(vals.get("amount", vals.get("strength", 0.25))), lambda v: max(0.0, min(2.0, v / 100.0 if v > 2.0 else v)))
+        a_key = "amount" if ("amount" in vals or "amount" in fx_chan_kfs) else "strength"
+        _bind_scalar(a_key, "amount", float(vals.get(a_key, 0.25)), lambda v: max(0.0, min(1.0, v / 100.0 if v > 1.5 else v)))
+        if absent_key == "filmgrain":
+            if "size" in vals or "grainSize" in vals or "size" in fx_chan_kfs or "grainSize" in fx_chan_kfs:
+                sk = "grainSize" if ("grainSize" in vals or "grainSize" in fx_chan_kfs) else "size"
+                _bind_scalar(sk, "grainSize", float(vals.get(sk, 4.0)), lambda v: max(1.0, min(8.0, v)))
+            if "speed" in vals or "speed" in fx_chan_kfs:
+                _bind_scalar("speed", "speed", float(vals.get("speed", 1.0)), lambda v: max(0.0, min(5.0, v)))
     elif spec_id == "invert":
         _bind_scalar("amount", "amount", float(vals.get("amount", vals.get("blend", 1.0))), lambda v: max(0.0, min(1.0, v / 100.0 if v > 1.001 else v)))
     elif spec_id == "color_temperature":
@@ -2295,16 +2334,18 @@ def import_kf_project(
             else:
                 ET.SubElement(el, "fov", {"value": "60.0"})
 
-            # Camera DOF channels: camera:focus & camera:aperture -> native <camera><focus-blur>
+            # Camera DOF channels: camera:focus, camera:aperture, camera:highlightBoost -> native <camera><focus-blur>
             focus_kfs = cam_chans.get("focus")
             ap_kfs = cam_chans.get("aperture")
+            hb_static = float(content.get("highlightBoost") or 0.0)
+            hb_boost = 1.0 + max(0.0, min(0.4, (hb_static / 100.0 if hb_static > 2.0 else hb_static) * 0.25))
             static_focus = float(content.get("focus") or content.get("focusDistance") or default_focal)
             static_ap = float(content.get("aperture") or 0.0)
             dof_on = bool(content.get("dofEnabled")) or bool(focus_kfs) or bool(ap_kfs) or static_ap > 1e-3
             if dof_on:
-                def _norm_aperture(v: float) -> float:
+                def _norm_aperture(v: float, hbb: float = hb_boost) -> float:
                     val = v / 100.0 if v > 1.001 else v
-                    return max(0.0, min(1.0, val))
+                    return max(0.0, min(1.0, val * hbb))
 
                 fb_el = ET.SubElement(el, "focus-blur", {"enabled": "true"})
                 st_val, st_kf_list = _merge_kf_channels(
@@ -2366,7 +2407,7 @@ def import_kf_project(
             stats["layersImported"] += 1
             return
 
-        if ltype == "ADJUSTMENT":
+        if ltype in ("ADJUSTMENT", "EFFECT"):
             layer_fx_list = fx_map.get(lid) or []
             non_crop_fx = [f for f in layer_fx_list if str(f.get("specId", "")).strip() not in ("", "crop") and str(f.get("specId", "")).strip() not in KF_RIG_CONTROL_SPECS]
             crop_fx_items = [f for f in layer_fx_list if str(f.get("specId", "")).strip() == "crop" and bool(f.get("enabled", True))]
@@ -2563,11 +2604,49 @@ def import_kf_project(
             stats["layersImported"] += 1
             return
 
-        if ltype in ("SOLID", "SHAPE", "VECTOR"):
+        if ltype == "PARTICLES":
+            p_attr = dict(base_attr)
+            p_attr["fillType"] = "color"
+            p_attr["s"] = ".rect"
+            if "blending" not in p_attr:
+                p_attr["blending"] = "screen"
+            el = ET.SubElement(container, "shape", p_attr)
+            uses_3d = _populate_transform(el, eff_layer, parent_kf, local_w, local_h, opacity_lids=opacity_chain)
+            if uses_3d or has_any_3d:
+                el.attrib["threeD"] = "true"
+            ET.SubElement(el, "fillColor", {"value": "#ff000000"})
+            ET.SubElement(el, "property", {"name": "size", "type": "vec2", "value": f"{local_w * 0.5:.2f},{local_h * 0.5:.2f}"})
+            p_vals: Dict[str, str] = {
+                "kind": "0.000000",
+                "emitter": "2.000000",
+                "layer": "2.000000",
+                "rate": f"{max(1.0, min(500.0, float(content.get('rate') or content.get('birthRate') or 40.0))):.6f}",
+                "lifetime": f"{max(0.1, min(30.0, float(content.get('lifetime') or content.get('life') or 5.0))):.6f}",
+                "speed": f"{max(0.0, min(5000.0, float(content.get('speed') or content.get('velocity') or 45.0))):.6f}",
+                "spread": f"{max(0.0, min(360.0, float(content.get('spread') or 60.0))):.6f}",
+                "gravity": f"{max(-5000.0, min(5000.0, float(content.get('gravity') or 0.0))):.6f}",
+                "wind": f"{max(-5000.0, min(5000.0, float(content.get('wind') or content.get('windX') or 0.0))):.6f}",
+                "size": f"{max(0.1, min(10.0, float(content.get('size') or 1.2))):.6f}",
+                "color": _int_to_argb_hex(content.get("color"), "#ffffffff"),
+                "color2": _int_to_argb_hex(content.get("color2") or content.get("colorEnd"), "#ff8fd3ff"),
+                "tint": "1.000000",
+                "depth": "true",
+                "prewarm": "true",
+            }
+            p_fx = _build_effect_element("particles", p_vals)
+            if p_fx is not None:
+                el.append(p_fx)
+                stats["effectsMapped"] += 1
+            _attach_layer_effects(el, eff_layer)
+            _finish_mask_fx(el)
+            stats["layersImported"] += 1
+            return
+
+        if ltype in ("SOLID", "SHAPE", "VECTOR", "BRUSH", "MASK"):
             s_attr = dict(base_attr)
             s_attr["fillType"] = "color"
-            fill_c = content.get("color") if ltype == "SOLID" else content.get("fillColor", 0xFFFFFFFF)
-            fill_hex = _int_to_argb_hex(fill_c, "#ffffffff")
+            fill_c = content.get("color") if ltype in ("SOLID", "BRUSH") else content.get("fillColor", 0xFFFFFFFF)
+            fill_hex = "#00000000" if ltype == "BRUSH" else _int_to_argb_hex(fill_c, "#ffffffff")
 
             # Auto-screen dark SOLID layers hosting additive generators (lens_flare, rays, or hidden-source particular)
             if ltype == "SOLID" and "blending" not in s_attr:
@@ -2587,13 +2666,13 @@ def import_kf_project(
             raw_stype = str(content.get("shapeType", "RECTANGLE")).upper()
             raw_path_d = str(content.get("pathData") or content.get("svgPath") or content.get("d") or "").strip()
             raw_points = content.get("points") or content.get("vertices") or content.get("pathPoints")
-            raw_contours = content.get("contours") or content.get("subPaths")
+            raw_contours = content.get("contours") or content.get("subPaths") or content.get("strokes")
             is_custom_path = bool(
                 raw_path_d
                 or (isinstance(raw_points, list) and len(raw_points) >= 2)
                 or (isinstance(raw_contours, list) and len(raw_contours) >= 1)
-                or ltype == "VECTOR"
-                or raw_stype in ("PATH", "CUSTOM", "BEZIER", "PEN", "VECTOR")
+                or ltype in ("VECTOR", "BRUSH")
+                or raw_stype in ("PATH", "CUSTOM", "BEZIER", "PEN", "VECTOR", "BRUSH")
             )
             cr = float(content.get("cornerRadius") or 0.0)
             if is_custom_path:
@@ -2617,8 +2696,8 @@ def import_kf_project(
                 el.attrib["threeD"] = "true"
 
             sw_box, sh_box = _intrinsic_layer_box(eff_layer, local_w, local_h)
-            stroke_w = float(content.get("strokeWidth") or 0.0)
-            stroke_hex = _int_to_argb_hex(content.get("strokeColor"), fill_hex)
+            stroke_w = float(content.get("strokeWidth") or content.get("brushSize") or (content.get("size") if ltype == "BRUSH" else 0.0) or (8.0 if ltype == "BRUSH" else 0.0))
+            stroke_hex = _int_to_argb_hex(content.get("strokeColor") or (content.get("color") if ltype == "BRUSH" else None), "#ffffffff" if ltype == "BRUSH" else fill_hex)
             if raw_stype in ("ARC", "RING") and stroke_w <= 0.05:
                 # Ring / open arc uses ringThickness around its perimeter instead of solid fill
                 ring_th = max(2.0, float(content.get("ringThickness") or 0.2) * min(sw_box, sh_box) * 0.5)
@@ -2684,8 +2763,8 @@ def import_kf_project(
             stats["layersImported"] += 1
             return
 
-        if ltype == "TEXT":
-            txt_str = str(content.get("text") or "")
+        if ltype in ("TEXT", "CAPTION"):
+            txt_str = str(content.get("text") or content.get("caption") or content.get("value") or "")
             kf_fsize = float(content.get("fontSize") or 48.0)
             px_fsize = kf_fsize * px_per_unit
             am_fsize = px_fsize / 3.0
@@ -2856,6 +2935,7 @@ def import_kf_project(
                         char_box_h=px_fsize * 1.25,
                     )
                     ET.SubElement(ch_el, "content").text = ch
+                    _attach_extrude_bevel(ch_el, lid, content, in_ms, out_ms)
                     if wig_px > 0.5 or wig_py > 0.5:
                         osc_el = _build_effect_element("oscillate", {
                             "frequency": f"{max(0.2, wig_spd):.4f}",
@@ -3993,9 +4073,40 @@ def export_kf_project(
                 if kop:
                     kfOpacity[lid] = kop
 
-            # Convert effects (including animated effect keyframe channels into kfChannels!)
+            # Convert effects (including animated effect keyframe channels + extrude/bevel/grad symmetry into kfChannels!)
             layer_fx_list: List[Dict[str, Any]] = []
             for eff in effs:
+                eid_raw = eff.attrib.get("id", "")
+                if ltype in ("TEXT", "SHAPE") and eid_raw == "absent.rasterextrude":
+                    d_prop = next((p for p in eff.findall("property") if p.attrib.get("name") == "depth"), None)
+                    if d_prop is not None:
+                        dkfs = _am_kfs_to_kf_channel(d_prop, 0, in_ms, out_ms, lambda d: d)
+                        if dkfs:
+                            kfChannels.setdefault(f"{ltype.lower()}:depth", {})[lid] = dkfs
+                        elif "value" in d_prop.attrib:
+                            content["depth"] = float(d_prop.attrib["value"])
+                elif ltype in ("TEXT", "SHAPE") and eid_raw == "absent.smoothbevel":
+                    b_prop = next((p for p in eff.findall("property") if p.attrib.get("name") == "depth"), None)
+                    r_prop = next((p for p in eff.findall("property") if p.attrib.get("name") == "intensity"), None)
+                    if b_prop is not None:
+                        bkfs = _am_kfs_to_kf_channel(b_prop, 0, in_ms, out_ms, lambda d: d)
+                        if bkfs:
+                            kfChannels.setdefault(f"{ltype.lower()}:bevel", {})[lid] = bkfs
+                        elif "value" in b_prop.attrib:
+                            content["bevel"] = float(b_prop.attrib["value"])
+                    if r_prop is not None and ltype == "SHAPE":
+                        rkfs = _am_kfs_to_kf_channel(r_prop, 0, in_ms, out_ms, lambda d: d)
+                        if rkfs:
+                            kfChannels.setdefault("shape:relief", {})[lid] = rkfs
+                        elif "value" in r_prop.attrib:
+                            content["relief"] = float(r_prop.attrib["value"])
+                elif eid_raw == "absent.gradientoverlay":
+                    for gp_name, kf_gkey in (("angle", "grad:angle"), ("offset", "grad:cx")):
+                        gp = next((p for p in eff.findall("property") if p.attrib.get("name") == gp_name), None)
+                        if gp is not None:
+                            gkfs = _am_kfs_to_kf_channel(gp, 0, in_ms, out_ms, lambda v: v)
+                            if gkfs:
+                                kfChannels.setdefault(kf_gkey, {})[lid] = gkfs
                 fx_entry = _export_effect_to_kf(lid, eff, in_ms, out_ms)
                 if fx_entry is not None:
                     layer_fx_list.append(fx_entry)
@@ -4007,6 +4118,21 @@ def export_kf_project(
         # Reverse XML bottom-to-top -> Keyflow top-to-bottom
         for el in reversed(scene_children):
             _export_layer_el(el)
+
+        # Export <valueLink> property links symmetrically
+        value_links_out: List[Dict[str, Any]] = []
+        for vl in root.findall(".//valueLink"):
+            s_id = vl.attrib.get("sourceId") or vl.attrib.get("source")
+            t_id = vl.attrib.get("targetId") or vl.attrib.get("target")
+            if s_id and t_id:
+                value_links_out.append({
+                    "sourceLayerId": id_map.get(str(s_id), str(s_id)),
+                    "sourceProperty": vl.attrib.get("sourceProp", ""),
+                    "targetLayerId": id_map.get(str(t_id), str(t_id)),
+                    "targetProperty": vl.attrib.get("targetProp", ""),
+                    "scale": float(vl.attrib.get("scale", 1.0) or 1.0),
+                    "offset": float(vl.attrib.get("offset", 0.0) or 0.0),
+                })
 
         ratio_str = "9:16" if canvas_h > canvas_w else ("1:1" if canvas_w == canvas_h else "16:9")
         now_ms = int(time.time() * 1000)
@@ -4072,6 +4198,8 @@ def export_kf_project(
             "kfChannels": kfChannels,
             "fx": fx_out,
         }
+        if value_links_out:
+            project_obj["valueLinks"] = value_links_out
 
         # Build lightweight thumbnail.jpg via PIL
         thumb_bytes = b""
