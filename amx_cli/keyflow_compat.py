@@ -1612,12 +1612,15 @@ def import_kf_project(
     }
     explicit_audio_assets.discard("")
 
-    # Index fx animated channels, audio volume, blend opacity, time remap, and gradient animation
+    # Index fx animated channels, audio volume, blend opacity/strength, time remap, gradient, camera DOF/zoom, and 3D extrude/bevel
     fx_kfs_lookup: Dict[Tuple[str, str], Dict[str, List[Dict[str, Any]]]] = {}
     audio_vol_kfs: Dict[str, List[Dict[str, Any]]] = {}
     blend_op_kfs: Dict[str, List[Dict[str, Any]]] = {}
+    blend_strength_kfs: Dict[str, List[Dict[str, Any]]] = {}
     time_remap_kfs: Dict[str, List[Dict[str, Any]]] = {}
     grad_kfs_lookup: Dict[str, Dict[str, List[Dict[str, Any]]]] = {}
+    cam_kfs_lookup: Dict[str, Dict[str, List[Dict[str, Any]]]] = {}
+    extrude_kfs_lookup: Dict[str, Dict[str, List[Dict[str, Any]]]] = {}
     for chan_key, per_layer in kf_channels.items():
         if not isinstance(per_layer, dict):
             continue
@@ -1632,6 +1635,9 @@ def import_kf_project(
         elif len(parts) >= 2 and parts[0] == "blend" and parts[-1] == "opacity":
             for lid, klist in per_layer.items():
                 blend_op_kfs[lid] = klist
+        elif len(parts) >= 2 and parts[0] == "blend" and parts[-1] == "strength":
+            for lid, klist in per_layer.items():
+                blend_strength_kfs[lid] = klist
         elif len(parts) >= 2 and parts[0] == "time" and parts[-1] == "remap":
             for lid, klist in per_layer.items():
                 time_remap_kfs[lid] = klist
@@ -1639,6 +1645,14 @@ def import_kf_project(
             g_prop = parts[1]
             for lid, klist in per_layer.items():
                 grad_kfs_lookup.setdefault(lid, {})[g_prop] = klist
+        elif len(parts) == 2 and parts[0] == "camera":
+            c_prop = parts[1]
+            for lid, klist in per_layer.items():
+                cam_kfs_lookup.setdefault(lid, {})[c_prop] = klist
+        elif len(parts) == 2 and parts[0] in ("text", "shape") and parts[1] in ("depth", "bevel", "relief"):
+            e_prop = parts[1]
+            for lid, klist in per_layer.items():
+                extrude_kfs_lookup.setdefault(lid, {})[e_prop] = klist
 
     # Default focal length matching shared/cpp/camera.cpp (kDefaultFov = 60 deg)
     default_focal = max(canvas_w, canvas_h) / (2.0 * math.tan(math.radians(30.0)))
@@ -1710,6 +1724,8 @@ def import_kf_project(
         op_b = op_b / 100.0 if op_b > 1.001 else op_b
         bop_b = _fget("blendOpacity", olid, 1.0)
         bop_b = bop_b / 100.0 if bop_b > 1.001 else bop_b
+        bst_b = _fget("blendStrength", olid, 1.0)
+        bst_b = bst_b / 100.0 if bst_b > 1.001 else bst_b
         kop_list = (proj.get("kfOpacity") or {}).get(olid)
         if kop_list:
             v1 = _sample_kf_track(kop_list, t_ms, op_b)
@@ -1722,7 +1738,13 @@ def import_kf_project(
             v2 = v2 / 100.0 if v2 > 1.001 else v2
         else:
             v2 = bop_b
-        return max(0.0, min(1.0, v1 * v2))
+        bst_list = blend_strength_kfs.get(olid)
+        if bst_list:
+            v3 = _sample_kf_track(bst_list, t_ms, bst_b)
+            v3 = v3 / 100.0 if v3 > 1.001 else v3
+        else:
+            v3 = bst_b
+        return max(0.0, min(1.0, v1 * v2 * v3))
 
     def _build_combined_opacity(
         opacity_lids: List[str],
@@ -1734,7 +1756,7 @@ def import_kf_project(
         dur = max(1.0, float(out_ms - in_ms))
         t_norms: List[Tuple[float, Optional[str]]] = [(0.0, None), (1.0, None)]
         for olid in opacity_lids:
-            for track in ((proj.get("kfOpacity") or {}).get(olid), blend_op_kfs.get(olid)):
+            for track in ((proj.get("kfOpacity") or {}).get(olid), blend_op_kfs.get(olid), blend_strength_kfs.get(olid)):
                 if not track:
                     continue
                 s_trk = sorted(track, key=lambda item: float(item.get("t", 0.0)))
@@ -1830,7 +1852,12 @@ def import_kf_project(
 
         base_cx = 0.0 if parent_kf_id else (local_w * 0.5)
         base_cy = 0.0 if parent_kf_id else (local_h * 0.5)
-        cam_z_bias = (-default_focal / max(0.05, float((layer.get("content") or {}).get("zoom") or 1.0))) if is_camera else 0.0
+        has_cam_zoom_kf = is_camera and bool((cam_kfs_lookup.get(lid) or {}).get("zoom"))
+        cam_z_bias = (
+            (-default_focal)
+            if (is_camera and has_cam_zoom_kf)
+            else ((-default_focal / max(0.05, float((layer.get("content") or {}).get("zoom") or 1.0))) if is_camera else 0.0)
+        )
 
         tr = ET.SubElement(el, "transform")
 
@@ -2177,11 +2204,139 @@ def import_kf_project(
             stats["layersImported"] += 1
             return
 
+        def _attach_extrude_bevel(target_el: ET.Element, target_lid: str, l_content: Dict[str, Any], l_in: int, l_out: int) -> None:
+            ex_chans = extrude_kfs_lookup.get(target_lid) or {}
+            depth_kfs = ex_chans.get("depth")
+            depth_static = float(l_content.get("depth") or l_content.get("extrudeDepth") or 0.0)
+            if depth_kfs or depth_static > 1e-3:
+                def _norm_extrude_d(v: float) -> float:
+                    val = v / 100.0 if v > 5.0 else v
+                    return max(0.005, min(5.0, val))
+
+                d_val, d_kf_list = _merge_kf_channels(
+                    [(depth_kfs, depth_static if depth_static > 1e-3 else 0.25, _norm_extrude_d)],
+                    l_in,
+                    l_out,
+                    lambda arr: f"{arr[0]:.6f}",
+                )
+                ex_vals: Dict[str, str] = {
+                    "rotX": "0.000000",
+                    "rotY": "0.000000",
+                    "rotZ": "0.000000",
+                    "depth": d_val,
+                }
+                ex_kfs: Dict[str, List[Dict[str, str]]] = {"depth": d_kf_list} if d_kf_list else {}
+                ex_el = _build_effect_element("rasterextrude", ex_vals, ex_kfs)
+                if ex_el is not None:
+                    target_el.append(ex_el)
+                    stats["effectsMapped"] += 1
+
+            bevel_kfs = ex_chans.get("bevel")
+            relief_kfs = ex_chans.get("relief")
+            bevel_static = float(l_content.get("bevel") or 0.0)
+            relief_static = float(l_content.get("relief") or 0.0)
+            if bevel_kfs or relief_kfs or bevel_static > 1e-3 or relief_static > 1e-3:
+                def _norm_bevel_d(v: float) -> float:
+                    val = v / 20.0 if v > 5.0 else v
+                    return max(0.0, min(5.0, val))
+
+                def _norm_relief_i(v: float) -> float:
+                    val = v / 100.0 if v > 1.001 else v
+                    return max(0.0, min(1.0, val))
+
+                b_val, b_kf_list = _merge_kf_channels(
+                    [(bevel_kfs, bevel_static if bevel_static > 1e-3 else 1.0, _norm_bevel_d)],
+                    l_in,
+                    l_out,
+                    lambda arr: f"{arr[0]:.6f}",
+                )
+                r_val, r_kf_list = _merge_kf_channels(
+                    [(relief_kfs, relief_static if relief_static > 1e-3 else 0.6, _norm_relief_i)],
+                    l_in,
+                    l_out,
+                    lambda arr: f"{arr[0]:.6f}",
+                )
+                bv_vals: Dict[str, str] = {"depth": b_val, "intensity": r_val}
+                bv_kfs: Dict[str, List[Dict[str, str]]] = {}
+                if b_kf_list:
+                    bv_kfs["depth"] = b_kf_list
+                if r_kf_list:
+                    bv_kfs["intensity"] = r_kf_list
+                bv_el = _build_effect_element("smoothbevel", bv_vals, bv_kfs)
+                if bv_el is not None:
+                    target_el.append(bv_el)
+                    stats["effectsMapped"] += 1
+
         if ltype == "CAMERA":
             c_attr = dict(base_attr)
             c_attr["type"] = "perspective"
             el = ET.SubElement(container, "camera", c_attr)
-            ET.SubElement(el, "fov", {"value": "60.0"})
+            cam_chans = cam_kfs_lookup.get(lid) or {}
+
+            # Animated camera:zoom -> native <camera><fov>
+            zoom_kfs = cam_chans.get("zoom")
+            static_zoom = max(0.05, float(content.get("zoom") or 1.0))
+
+            def _zoom_to_fov_deg(z: float) -> float:
+                zz = max(0.05, float(z))
+                fdeg = 2.0 * math.degrees(math.atan(math.tan(math.radians(30.0)) / zz))
+                return max(5.0, min(160.0, fdeg))
+
+            if zoom_kfs:
+                fov_val, fov_kf_list = _merge_kf_channels(
+                    [(zoom_kfs, static_zoom, _zoom_to_fov_deg)],
+                    in_ms,
+                    out_ms,
+                    lambda arr: f"{arr[0]:.3f}",
+                )
+                fov_el = ET.SubElement(el, "fov", {} if fov_kf_list else {"value": fov_val})
+                for kf in fov_kf_list:
+                    ET.SubElement(fov_el, "kf", kf)
+            else:
+                ET.SubElement(el, "fov", {"value": "60.0"})
+
+            # Camera DOF channels: camera:focus & camera:aperture -> native <camera><focus-blur>
+            focus_kfs = cam_chans.get("focus")
+            ap_kfs = cam_chans.get("aperture")
+            static_focus = float(content.get("focus") or content.get("focusDistance") or default_focal)
+            static_ap = float(content.get("aperture") or 0.0)
+            dof_on = bool(content.get("dofEnabled")) or bool(focus_kfs) or bool(ap_kfs) or static_ap > 1e-3
+            if dof_on:
+                def _norm_aperture(v: float) -> float:
+                    val = v / 100.0 if v > 1.001 else v
+                    return max(0.0, min(1.0, val))
+
+                fb_el = ET.SubElement(el, "focus-blur", {"enabled": "true"})
+                st_val, st_kf_list = _merge_kf_channels(
+                    [(ap_kfs, static_ap if static_ap > 1e-3 else 0.35, _norm_aperture)],
+                    in_ms,
+                    out_ms,
+                    lambda arr: f"{arr[0]:.4f}",
+                )
+                st_el = ET.SubElement(fb_el, "strength", {} if st_kf_list else {"value": st_val})
+                for kf in st_kf_list:
+                    ET.SubElement(st_el, "kf", kf)
+
+                dist_val, dist_kf_list = _merge_kf_channels(
+                    [(focus_kfs, static_focus, lambda v: max(1.0, float(v)))],
+                    in_ms,
+                    out_ms,
+                    lambda arr: f"{arr[0]:.2f}",
+                )
+                dist_el = ET.SubElement(fb_el, "distance", {} if dist_kf_list else {"value": dist_val})
+                for kf in dist_kf_list:
+                    ET.SubElement(dist_el, "kf", kf)
+
+                dof_val, dof_kf_list = _merge_kf_channels(
+                    [(ap_kfs, static_ap if static_ap > 1e-3 else 0.35, lambda v: max(40.0, 800.0 * (1.0 - min(0.95, _norm_aperture(v)))))],
+                    in_ms,
+                    out_ms,
+                    lambda arr: f"{arr[0]:.2f}",
+                )
+                dof_el = ET.SubElement(fb_el, "depth-of-field", {} if dof_kf_list else {"value": dof_val})
+                for kf in dof_kf_list:
+                    ET.SubElement(dof_el, "kf", kf)
+
             _populate_transform(el, eff_layer, parent_kf, local_w, local_h, is_camera=True, emit_opacity=False)
             stats["layersImported"] += 1
             return
@@ -2224,8 +2379,14 @@ def import_kf_project(
                 tr = ET.SubElement(el, "transform")
                 ET.SubElement(tr, "location", {"value": f"{local_w * 0.5:.2f},{local_h * 0.5:.2f},0.00"})
                 adj_strength = _fget("kfStrength", lid, 1.0)
-                adj_op = _fget("opacity", lid, 1.0) * _fget("blendOpacity", lid, 1.0) * (adj_strength / 100.0 if adj_strength > 1.001 else adj_strength)
-                kf_op = (proj.get("kfOpacity") or {}).get(lid) or blend_op_kfs.get(lid)
+                adj_bst = _fget("blendStrength", lid, 1.0)
+                adj_op = (
+                    _fget("opacity", lid, 1.0)
+                    * _fget("blendOpacity", lid, 1.0)
+                    * (adj_bst / 100.0 if adj_bst > 1.001 else adj_bst)
+                    * (adj_strength / 100.0 if adj_strength > 1.001 else adj_strength)
+                )
+                kf_op = (proj.get("kfOpacity") or {}).get(lid) or blend_op_kfs.get(lid) or blend_strength_kfs.get(lid)
                 if abs(adj_op - 1.0) > 1e-3 or kf_op:
                     op_val, op_kfs = _merge_kf_channels(
                         [(kf_op, adj_op, lambda vo: max(0.0, min(1.0, (vo / 100.0 if vo > 1.001 else vo))))],
@@ -2517,6 +2678,7 @@ def import_kf_project(
                 ET.SubElement(ps, "color", {"value": stroke_hex})
                 ET.SubElement(ps, "size", {"value": f"{stroke_w:.2f}"})
 
+            _attach_extrude_bevel(el, lid, content, in_ms, out_ms)
             _attach_layer_effects(el, eff_layer)
             _finish_mask_fx(el)
             stats["layersImported"] += 1
@@ -2767,6 +2929,7 @@ def import_kf_project(
                 char_box_h=px_fsize * 1.25,
             )
             ET.SubElement(el, "content").text = txt_str
+            _attach_extrude_bevel(el, lid, content, in_ms, out_ms)
 
             # 2D textAnimators -> native absent.texttransform (100% compatible with Official Alight Motion!)
             for anim in animators:
@@ -3526,8 +3689,33 @@ def export_kf_project(
                 ltype = "CAMERA"
                 fov_el = el.find("fov")
                 fov_deg = float(fov_el.attrib.get("value", 60.0)) if fov_el is not None and "value" in fov_el.attrib else 60.0
-                zoom = math.tan(math.radians(30.0)) / max(0.05, math.tan(math.radians(max(5.0, min(160.0, fov_deg)) * 0.5)))
+
+                def _fov_to_zoom(fd: float) -> float:
+                    return math.tan(math.radians(30.0)) / max(0.05, math.tan(math.radians(max(5.0, min(160.0, fd)) * 0.5)))
+
+                zoom = _fov_to_zoom(fov_deg)
                 content = {"kind": "CAMERA", "zoom": round(zoom, 4)}
+                if fov_el is not None:
+                    fkfs = _am_kfs_to_kf_channel(fov_el, 0, in_ms, out_ms, _fov_to_zoom)
+                    if fkfs:
+                        kfChannels.setdefault("camera:zoom", {})[lid] = fkfs
+                fb_el = el.find("focus-blur")
+                if fb_el is not None and fb_el.attrib.get("enabled", "false").lower() == "true":
+                    content["dofEnabled"] = True
+                    st_el = fb_el.find("strength")
+                    dist_el = fb_el.find("distance")
+                    if st_el is not None:
+                        s0 = _parse_am_vec(st_el.attrib.get("value", "0.35"), 1, [0.35])[0]
+                        content["aperture"] = round(s0, 4)
+                        skfs = _am_kfs_to_kf_channel(st_el, 0, in_ms, out_ms, lambda s: s)
+                        if skfs:
+                            kfChannels.setdefault("camera:aperture", {})[lid] = skfs
+                    if dist_el is not None:
+                        d0 = _parse_am_vec(dist_el.attrib.get("value", "1500.0"), 1, [1500.0])[0]
+                        content["focus"] = round(d0, 2)
+                        dkfs = _am_kfs_to_kf_channel(dist_el, 0, in_ms, out_ms, lambda d: d)
+                        if dkfs:
+                            kfChannels.setdefault("camera:focus", {})[lid] = dkfs
                 box_w, box_h = 0.0, 0.0
             elif el.tag == "light":
                 ltype = "LIGHT"
