@@ -556,6 +556,106 @@ KF_SPEC_TO_ABSENT_KEY: Dict[str, str] = {
     "repeater_color": "repeat",
     "count_up_down": "countupdown",
     "timecode": "timecode",
+    # Keyflow v1.7.0 DEX-verified extended VFX, Stylize, Distort, Light, Fog & Matte catalog
+    "cc_color_neutralizer": "coloradjust",
+    "cc_color_offset": "channelremap",
+    "cc_sphere": "spherize",
+    "change_to_color": "replacecolor",
+    "channel_blur": "gaussianblur",
+    "channel_mask": "chromakey",
+    "checker_slide": "checker",
+    "checker_twist": "checker",
+    "color_sweep": "lightsweep",
+    "compound_blur": "gaussianblur",
+    "constellation_tunnel": "tunnel",
+    "corner_pin": "pinch",
+    "crackle_glow": "deepglow",
+    "cross_star": "lensflare",
+    "data_moshing": "datamosh",
+    "desaturate_background": "huesaturation",
+    "displacement_map": "displacementmap",
+    "dreamy_edges": "softglow",
+    "edge_wireframe": "findedges",
+    "emboss_relief": "emboss",
+    "field_audio_pulse": "oscillate",
+    "field_sphere": "spherize",
+    "field_wave_grid": "wavewarp",
+    "fog_3d": "clouds",
+    "fog_dark": "clouds",
+    "fog_light": "clouds",
+    "glass_rim": "glass",
+    "glitch_rows": "glitch",
+    "glow_fade": "softglow",
+    "gold_sparks": "particles",
+    "gradient_wipe": "wipe",
+    "grayscale_from_green": "huesaturation",
+    "heat_aura": "turbulentdisplace",
+    "heat_lens": "bulge",
+    "holo_foil": "iridescence",
+    "infrared_mono": "duotone",
+    "light_burst": "rays",
+    "light_trail": "echo",
+    "long_rays": "rays",
+    "long_stretch": "stretchsegment",
+    "luminance_to_alpha": "lumakey",
+    "matte_choker": "matte",
+    "mesh_warp": "turbulentdisplace",
+    "molten_glass": "liquidglass",
+    "mono_luma": "huesaturation",
+    "mosaic_borders": "mosaic",
+    "mosaic_spin": "mosaic",
+    "mosaic_tiles": "mosaic",
+    "neon_outline_echo": "outline",
+    "neon_ribbon": "deepglow",
+    "oil_slick": "iridescence",
+    "particle_field": "particles",
+    "pixel_storm": "pixelate",
+    "posterize_time": "posterize",
+    "prism_rush": "rgbsplit",
+    "pulse_wave": "circularripple",
+    "purple_plasma": "turbulence",
+    "raised_tiles": "tiles",
+    "recover_highlights": "exposure",
+    "retro_stripes": "stripes",
+    "rim_shadow": "dropshadow",
+    "ripple_rings": "circularripple",
+    "shadow_aura": "dropshadow",
+    "shrink_ray": "rays",
+    "shrink_ripple": "circularripple",
+    "side_light": "lightsweep",
+    "slice_wave": "wavewarp",
+    "smoke_edge": "turbulence",
+    "soft_flow": "turbulentdisplace",
+    "soft_haze": "softglow",
+    "soft_matte": "matte",
+    "soft_mosaic": "mosaic",
+    "soft_rays": "rays",
+    "spiral_vortex": "swirl",
+    "spotlight_floor": "spotcolor",
+    "stained_glass": "glass",
+    "teal_shadows": "coloradjust",
+    "texture_transform": "rastertransform",
+    "time_displacement": "turbulentdisplace",
+    "time_smear": "echo",
+    "time_warp": "wavewarp",
+    "tunnel_view": "tunnel",
+    "twirl_by_map": "swirl",
+    "twitch_pulse": "autoshake",
+    "twitch_rgb": "rgbsplit",
+    "vhs_glitch": "glitch",
+    "warm_flare": "lensflare",
+    "warm_rays": "rays",
+    "warm_stars": "starfield",
+    "warp_speed": "zoomblur",
+    "warp_tunnel": "tunnel",
+    "water_calm_lake": "ripple",
+    "water_drop": "circularripple",
+    "water_night": "ripple",
+    "water_ocean": "ripple",
+    "water_stylized": "ripple",
+    "water_sunset": "ripple",
+    "z_depth": "displacementmap",
+    "zoom_apart": "zoomblur",
 }
 
 ABSENT_TO_KF_SPEC: Dict[str, str] = {
@@ -1660,6 +1760,7 @@ def import_kf_project(
     grad_kfs_lookup: Dict[str, Dict[str, List[Dict[str, Any]]]] = {}
     cam_kfs_lookup: Dict[str, Dict[str, List[Dict[str, Any]]]] = {}
     extrude_kfs_lookup: Dict[str, Dict[str, List[Dict[str, Any]]]] = {}
+    light_kfs_lookup: Dict[str, Dict[str, List[Dict[str, Any]]]] = {}
     for chan_key, per_layer in kf_channels.items():
         if not isinstance(per_layer, dict):
             continue
@@ -1692,6 +1793,10 @@ def import_kf_project(
             e_prop = parts[1]
             for lid, klist in per_layer.items():
                 extrude_kfs_lookup.setdefault(lid, {})[e_prop] = klist
+        elif len(parts) >= 2 and parts[0] == "light":
+            l_prop = ":".join(parts[1:])
+            for lid, klist in per_layer.items():
+                light_kfs_lookup.setdefault(lid, {})[l_prop] = klist
 
     # Default focal length matching shared/cpp/camera.cpp (kDefaultFov = 60 deg)
     default_focal = max(canvas_w, canvas_h) / (2.0 * math.tan(math.radians(30.0)))
@@ -2387,10 +2492,26 @@ def import_kf_project(
             l_attr["type"] = str(content.get("lightType", "point")).lower()
             if l_attr["type"] not in ("ambient", "directional", "point"):
                 l_attr["type"] = "point"
+            l_chans = light_kfs_lookup.get(lid) or {}
+            if "ambient:intensity" in l_chans and "lightType" not in content:
+                l_attr["type"] = "ambient"
             el = ET.SubElement(container, "light", l_attr)
             _populate_transform(el, eff_layer, parent_kf, local_w, local_h, emit_opacity=False)
             ET.SubElement(el, "property", {"name": "color", "type": "color", "value": _int_to_argb_hex(content.get("color"), "#ffffffff")})
-            ET.SubElement(el, "property", {"name": "intensity", "type": "float", "value": f"{float(content.get('intensity', 1.2)):.4f}"})
+            int_kfs = l_chans.get("ambient:intensity") or l_chans.get("intensity")
+            base_int = float(content.get("intensity", 1.2))
+            if int_kfs:
+                iv, ikf_list = _merge_kf_channels(
+                    [(int_kfs, base_int, lambda v: max(0.0, float(v)))],
+                    in_ms,
+                    out_ms,
+                    lambda arr: f"{arr[0]:.4f}",
+                )
+                ip_el = ET.SubElement(el, "property", {"name": "intensity", "type": "float"} if ikf_list else {"name": "intensity", "type": "float", "value": iv})
+                for kf in ikf_list:
+                    ET.SubElement(ip_el, "kf", kf)
+            else:
+                ET.SubElement(el, "property", {"name": "intensity", "type": "float", "value": f"{base_int:.4f}"})
             stats["layersImported"] += 1
             return
 
@@ -3800,12 +3921,19 @@ def export_kf_project(
             elif el.tag == "light":
                 ltype = "LIGHT"
                 lprops = {p.attrib.get("name", ""): p.attrib.get("value", "") for p in el.findall("property")}
+                lt_str = str(el.attrib.get("type", "point")).upper()
                 content = {
                     "kind": "LIGHT",
-                    "lightType": str(el.attrib.get("type", "point")).upper(),
+                    "lightType": lt_str,
                     "color": _argb_hex_to_int(lprops.get("color", "#ffffffff")),
                     "intensity": float(lprops.get("intensity", 1.2) or 1.2),
                 }
+                int_el = next((p for p in el.findall("property") if p.attrib.get("name") == "intensity"), None)
+                if int_el is not None:
+                    ikfs = _am_kfs_to_kf_channel(int_el, 0, in_ms, out_ms, lambda v: v)
+                    if ikfs:
+                        chan_name = "light:ambient:intensity" if lt_str == "AMBIENT" else "light:intensity"
+                        kfChannels.setdefault(chan_name, {})[lid] = ikfs
                 box_w, box_h = 0.0, 0.0
             elif el.tag == "model":
                 ltype = "MODEL"
