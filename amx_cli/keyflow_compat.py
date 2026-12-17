@@ -1654,8 +1654,8 @@ def _intrinsic_layer_box(layer: Dict[str, Any], canvas_w: int, canvas_h: int) ->
         return float(c.get("originalWidth") or c.get("width") or canvas_w), float(c.get("originalHeight") or c.get("height") or canvas_h)
     if t in ("TEXT", "SOLID"):
         return float(c.get("width") or 0.0), float(c.get("height") or 0.0)
-    if t == "SHAPE":
-        return float(c.get("width") or 200.0), float(c.get("height") or 200.0)
+    if t in ("SHAPE", "VECTOR"):
+        return float(c.get("width") or (canvas_w if t == "VECTOR" else 200.0)), float(c.get("height") or (canvas_h if t == "VECTOR" else 200.0))
     return 0.0, 0.0
 
 
@@ -2231,12 +2231,7 @@ def import_kf_project(
 
         base_cx = 0.0 if parent_kf_id else (local_w * 0.5)
         base_cy = 0.0 if parent_kf_id else (local_h * 0.5)
-        has_cam_zoom_kf = is_camera and bool((cam_kfs_lookup.get(lid) or {}).get("zoom"))
-        cam_z_bias = (
-            (-default_focal)
-            if (is_camera and has_cam_zoom_kf)
-            else ((-default_focal / max(0.05, float((layer.get("content") or {}).get("zoom") or 1.0))) if is_camera else 0.0)
-        )
+        cam_z_bias = -default_focal if is_camera else 0.0
 
         tr = ET.SubElement(el, "transform")
 
@@ -2672,7 +2667,7 @@ def import_kf_project(
                 for kf in fov_kf_list:
                     ET.SubElement(fov_el, "kf", kf)
             else:
-                ET.SubElement(el, "fov", {"value": "60.0"})
+                ET.SubElement(el, "fov", {"value": f"{_zoom_to_fov_deg(static_zoom):.3f}"})
 
             # Camera DOF channels: camera:focus, camera:aperture, camera:highlightBoost -> native <camera><focus-blur>
             focus_kfs = cam_chans.get("focus")
@@ -3064,6 +3059,7 @@ def import_kf_project(
                 ET.SubElement(el, "fillColor", {"value": fill_hex})
 
             if s_attr["s"] == ".path":
+                ET.SubElement(el, "property", {"name": "size", "type": "vec2", "value": f"{sw_box * 0.5:.2f},{sh_box * 0.5:.2f}"})
                 is_closed = bool(content.get("closed", content.get("isClosed", True)))
                 p_attr: Dict[str, str] = {"closed": "true" if is_closed else "false"}
                 if content.get("fillRule"):
@@ -3410,7 +3406,23 @@ def import_kf_project(
     # ActiveCamera() in AbsentMotion picks the topmost active <camera> at timeMs, so explicit CAMERA layers override this
     # during their active spans while uncovered spans & 3D scenes without explicit cameras keep clean centered perspective
     # and flush 3D depth runs below 2D Adjustment Layers!
-    if has_any_3d:
+    cam_intervals = sorted(
+        (max(0, int(ly.get("inPointMs", 0))), min(total_ms, int(ly.get("outPointMs", total_ms))))
+        for ly in layers_raw
+        if str(ly.get("type", "")).upper() == "CAMERA"
+        and int(ly.get("outPointMs", total_ms)) > int(ly.get("inPointMs", 0))
+    )
+    cam_fully_covered = False
+    if cam_intervals:
+        cur_end = 0
+        for cs, ce in cam_intervals:
+            if cs > cur_end:
+                break
+            cur_end = max(cur_end, ce)
+        if cur_end >= total_ms:
+            cam_fully_covered = True
+
+    if has_any_3d and not cam_fully_covered:
         cam_id = next_id
         next_id += 1
         imp_cam = ET.SubElement(root, "camera", {
