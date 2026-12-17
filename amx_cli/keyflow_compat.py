@@ -67,6 +67,48 @@ def _argb_hex_to_int(hex_str: str, default: int = 0xFFFFFFFF) -> int:
         return default
 
 
+def _kf_v_contour_to_svg_d(
+    v_list: List[Any],
+    closed: bool = True,
+    shift_x: float = 0.0,
+    shift_y: float = 0.0,
+) -> str:
+    """Convert Keyflow VECTOR contour flat `[x, y, inX, inY, outX, outY, ...]` vertices into SVG path `d`."""
+    n_pts = len(v_list) // 6
+    if n_pts <= 0:
+        return ""
+    pts: List[Tuple[float, float, float, float, float, float]] = []
+    for k in range(n_pts):
+        b = k * 6
+        pts.append((
+            float(v_list[b]) - shift_x,
+            float(v_list[b + 1]) - shift_y,
+            float(v_list[b + 2]),
+            float(v_list[b + 3]),
+            float(v_list[b + 4]),
+            float(v_list[b + 5]),
+        ))
+    segs: List[str] = [f"M {pts[0][0]:.3f} {pts[0][1]:.3f}"]
+    for k in range(1, n_pts):
+        px, py, _, _, pox, poy = pts[k - 1]
+        cx, cy, cix, ciy, _, _ = pts[k]
+        if abs(pox) < 1e-4 and abs(poy) < 1e-4 and abs(cix) < 1e-4 and abs(ciy) < 1e-4:
+            segs.append(f"L {cx:.3f} {cy:.3f}")
+        else:
+            segs.append(
+                f"C {px + pox:.3f} {py + poy:.3f} {cx + cix:.3f} {cy + ciy:.3f} {cx:.3f} {cy:.3f}"
+            )
+    if closed and n_pts >= 2:
+        lx, ly, _, _, lox, loy = pts[-1]
+        fx, fy, fix, fiy, _, _ = pts[0]
+        if abs(lox) > 1e-4 or abs(loy) > 1e-4 or abs(fix) > 1e-4 or abs(fiy) > 1e-4:
+            segs.append(
+                f"C {lx + lox:.3f} {ly + loy:.3f} {fx + fix:.3f} {fy + fiy:.3f} {fx:.3f} {fy:.3f}"
+            )
+        segs.append("Z")
+    return " ".join(segs)
+
+
 def _svg_d_to_kf_contours(d_str: str, default_closed: bool = True) -> List[Dict[str, Any]]:
     """Convert an SVG path `d` string into Keyflow `VECTOR` contours (`[{closed, v:[x,y,inX,inY,outX,outY,...]}]`)."""
     import re as _re
@@ -1138,6 +1180,13 @@ def _translate_kf_fx_params(
         _bind_scalar("speed", "frequency", float(vals.get("speed", 1.5)), lambda v: max(0.0, v))
         # Keyflow oscillate.strength is normalized UV fraction (0.07 = 7% screen ~ 77px) when <= 2.5
         _bind_scalar("strength", "magnitude", float(vals.get("strength", 0.0)), lambda v, dh=diag_half: max(0.0, v * dh if abs(v) <= 2.5 else v))
+    elif spec_id == "swing":
+        # Keyflow swing DEX reads: angle (deg, default 12.0), speed (Hz, default 0.5), phase (deg, default 0.0), decay (default 0.0)
+        _bind_scalar("speed", "freq", float(vals.get("speed", 0.5)), lambda v: max(0.0, v))
+        _bind_scalar("phase", "phase", float(vals.get("phase", 0.0)), lambda v: v)
+        ang_def = float(vals.get("angle", 12.0))
+        _bind_scalar("angle", "angle1", ang_def, lambda v: -float(v))
+        _bind_scalar("angle", "angle2", ang_def, lambda v: float(v))
     elif spec_id == "light_sweep":
         ref_span = float(vals.get("_word_w") or 420.0)
         char_off = float(vals.get("_char_cx") or 0.0)
@@ -3067,13 +3116,33 @@ def import_kf_project(
                 d_str = raw_path_d
                 if not d_str and isinstance(raw_points, list) and len(raw_points) >= 2:
                     d_str = _kf_points_to_svg_d(raw_points, closed=is_closed, box_w=sw_box, box_h=sh_box)
-                if d_str:
-                    p_attr["d"] = d_str
-                p_el = ET.SubElement(el, "path", p_attr)
+                # Keyflow VECTOR rasterizer draws `contours[*].v` in [0..sw_box, 0..sh_box] (top-left origin);
+                # shift back by (-sw_box*0.5, -sh_box*0.5) so AbsentMotion `.path` sits centered at (0, 0).
+                _v_shift_x, _v_shift_y = 0.0, 0.0
                 if isinstance(raw_contours, list):
+                    _all_xs: List[float] = []
+                    _all_ys: List[float] = []
+                    for _ci in raw_contours:
+                        if isinstance(_ci, dict) and isinstance(_ci.get("v"), list) and len(_ci["v"]) >= 6:
+                            _vl = _ci["v"]
+                            _all_xs.extend(float(_vl[j]) for j in range(0, len(_vl) - 5, 6))
+                            _all_ys.extend(float(_vl[j + 1]) for j in range(0, len(_vl) - 5, 6))
+                    if _all_xs and _all_ys and min(_all_xs) >= -1e-3 and min(_all_ys) >= -1e-3:
+                        _v_shift_x, _v_shift_y = sw_box * 0.5, sh_box * 0.5
+                p_el = ET.SubElement(el, "path", p_attr)
+                if d_str:
+                    p_el.attrib["d"] = d_str
+                elif isinstance(raw_contours, list):
                     for c_item in raw_contours:
                         if isinstance(c_item, dict):
                             cd = str(c_item.get("d") or c_item.get("pathData") or "").strip()
+                            if not cd and isinstance(c_item.get("v"), list) and len(c_item["v"]) >= 6:
+                                cd = _kf_v_contour_to_svg_d(
+                                    c_item["v"],
+                                    closed=bool(c_item.get("closed", is_closed)),
+                                    shift_x=_v_shift_x,
+                                    shift_y=_v_shift_y,
+                                )
                             if not cd and isinstance(c_item.get("points"), list):
                                 cd = _kf_points_to_svg_d(c_item["points"], closed=bool(c_item.get("closed", True)), box_w=sw_box, box_h=sh_box)
                             if cd:
@@ -3743,10 +3812,10 @@ def export_kf_project(
             info = unpack_amproj(src, temp_unpack)
             xml_path = Path(info["sceneXml"])
             search_dirs.insert(0, temp_unpack)
-            if (temp_unpack / "fonts").is_dir():
-                search_dirs.insert(0, temp_unpack / "fonts")
-            if (temp_unpack / "media").is_dir():
-                search_dirs.insert(0, temp_unpack / "media")
+            for _sub in ("assets", "assets/media", "assets/fonts", "media", "fonts"):
+                _sd = temp_unpack / _sub
+                if _sd.is_dir():
+                    search_dirs.insert(0, _sd)
 
         from .migrate import migrate_xml_file, needs_migration
         if needs_migration(xml_path):
@@ -3948,6 +4017,24 @@ def export_kf_project(
                 _bind_rev("angle", "angle", 0.0, lambda v: v)
                 _bind_rev("frequency", "speed", 1.5, lambda v: v)
                 _bind_rev("magnitude", "strength", 0.0, lambda v, d=dh: v / d)
+            elif kf_spec == "swing":
+                # Keyflow swing DEX ONLY reads: angle (deg, default 12.0), speed (Hz, default 0.5), phase (deg, default 0.0), decay
+                _bind_rev("freq", "speed", 0.5, lambda v: max(0.0, v))
+                _bind_rev("phase", "phase", 0.0, lambda v: v)
+                vals_out.setdefault("decay", 0.0)
+                a1_el = next((p for p in eff.findall("property") if p.attrib.get("name") == "angle1"), None)
+                a2_el = next((p for p in eff.findall("property") if p.attrib.get("name") == "angle2"), None)
+                a1_kfs = a1_el.findall("kf") if a1_el is not None else []
+                a2_kfs = a2_el.findall("kf") if a2_el is not None else []
+                a1_def = float(a1_el.attrib.get("value", "-12.0")) if (a1_el is not None and a1_el.attrib.get("value") is not None) else -12.0
+                a2_def = float(a2_el.attrib.get("value", "12.0")) if (a2_el is not None and a2_el.attrib.get("value") is not None) else 12.0
+                a1_v0 = float(a1_kfs[0].attrib.get("v", a1_def)) if a1_kfs else a1_def
+                a2_v0 = float(a2_kfs[0].attrib.get("v", a2_def)) if a2_kfs else a2_def
+                vals_out["angle"] = round(0.5 * (a2_v0 - a1_v0), 4)
+                if a2_kfs:
+                    _bind_rev("angle2", "angle", a2_def, lambda v, a1v=a1_v0: 0.5 * (v - a1v))
+                elif a1_kfs:
+                    _bind_rev("angle1", "angle", a1_def, lambda v, a2v=a2_v0: 0.5 * (a2v - v))
             elif kf_spec == "light_sweep":
                 _bind_rev("width", "width", 90.0, lambda v: v / 450.0)
                 _bind_rev("intensity", "sweepIntensity", 1.0, lambda v: v)
@@ -4309,6 +4396,36 @@ def export_kf_project(
                                 kf_contours.extend(_svg_d_to_kf_contours(cd, c_el.attrib.get("closed", "true") != "false"))
                         if not kf_contours and d_val:
                             kf_contours = _svg_d_to_kf_contours(d_val, is_closed_def)
+                        # Keyflow VECTOR rasterizer (LxMKMokL3J -> Lt78RT -> LlpDEzQ097) draws raw contours directly
+                        # in [0..width, 0..height] WITHOUT centering at (w/2, h/2). Shift AM center-relative contours
+                        # by (+box_w*0.5, +box_h*0.5) and size the bitmap symmetrically so negative coords never clip!
+                        if kf_contours:
+                            xs: List[float] = []
+                            ys: List[float] = []
+                            for _c in kf_contours:
+                                _v = _c.get("v") or []
+                                for _idx in range(0, len(_v) - 5, 6):
+                                    _vx, _vy = float(_v[_idx]), float(_v[_idx + 1])
+                                    _ix, _iy = float(_v[_idx + 2]), float(_v[_idx + 3])
+                                    _ox, _oy = float(_v[_idx + 4]), float(_v[_idx + 5])
+                                    xs.extend((_vx, _vx + _ix, _vx + _ox))
+                                    ys.extend((_vy, _vy + _iy, _vy + _oy))
+                            if xs and ys:
+                                _pad = max(16.0, float(st_w or 0.0) + 8.0)
+                                _max_ax = max(abs(min(xs)), abs(max(xs))) + _pad
+                                _max_ay = max(abs(min(ys)), abs(max(ys))) + _pad
+                                _req_w = float(max(64, 2 * int(math.ceil(_max_ax))))
+                                _req_h = float(max(64, 2 * int(math.ceil(_max_ay))))
+                                _has_sz = any(pr.attrib.get("name") == "size" for pr in el.findall("property"))
+                                box_w = max(_req_w, float(2 * int(math.ceil(box_w * 0.5)))) if _has_sz else _req_w
+                                box_h = max(_req_h, float(2 * int(math.ceil(box_h * 0.5)))) if _has_sz else _req_h
+                                _cx_off = box_w * 0.5
+                                _cy_off = box_h * 0.5
+                                for _c in kf_contours:
+                                    _v = _c.get("v") or []
+                                    for _idx in range(0, len(_v) - 5, 6):
+                                        _v[_idx] = round(float(_v[_idx]) + _cx_off, 3)
+                                        _v[_idx + 1] = round(float(_v[_idx + 1]) + _cy_off, 3)
                         raw_fr = (p_el.attrib.get("fillRule", "") if p_el is not None else "").lower()
                         kf_fill_rule = "EVEN_ODD" if raw_fr in ("evenodd", "even_odd") else "NON_ZERO"
                         content = {
@@ -4454,6 +4571,24 @@ def export_kf_project(
             layer_fx_list: List[Dict[str, Any]] = []
             for eff in effs:
                 eid_raw = eff.attrib.get("id", "")
+                if eid_raw == "absent.flip":
+                    # Preserve AbsentMotion absent.flip 3D card rotations on native Keyflow rotateX/rotateY/rotate channels
+                    for _fp_name, _base_map, _kf_map in (
+                        ("rotX", rotateX_map, kfRotateX),
+                        ("rotY", rotateY_map, kfRotateY),
+                        ("rotZ", rotate_map, kfRotate),
+                    ):
+                        _fp = next((p for p in eff.findall("property") if p.attrib.get("name") == _fp_name), None)
+                        if _fp is None:
+                            continue
+                        _fkfs = _am_kfs_to_kf_channel(_fp, 0, in_ms, out_ms, lambda r: r)
+                        _fval = _parse_am_vec(_fp.attrib.get("value", "0"), 1, [0.0])[0]
+                        if _fkfs and lid not in _kf_map:
+                            _kf_map[lid] = _fkfs
+                            _base_map[lid] = str(round(float(_fkfs[0].get("v", _fval)), 3))
+                        elif abs(_fval) > 1e-3 and lid not in _kf_map and lid not in _base_map:
+                            _base_map[lid] = str(round(_fval, 3))
+                    continue
                 if ltype in ("TEXT", "SHAPE") and eid_raw == "absent.rasterextrude":
                     d_prop = next((p for p in eff.findall("property") if p.attrib.get("name") == "depth"), None)
                     if d_prop is not None:
