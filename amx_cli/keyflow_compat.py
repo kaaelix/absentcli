@@ -54,14 +54,16 @@ def _int_to_argb_hex(val: Any, default: str = "#ffffffff") -> str:
     return default
 
 
-def _argb_hex_to_int(hex_str: str, default: int = 0xFFFFFFFF) -> int:
+def _argb_hex_to_int(hex_str: str, default: int = -1) -> int:
+    """Convert #AARRGGBB hex string to signed 32-bit Android/Kotlin ARGB Int (-2147483648..2147483647)."""
     s = str(hex_str or "").strip().lstrip("#")
     if len(s) == 6:
         s = "ff" + s
     if len(s) != 8:
         return default
     try:
-        return int(s, 16) & 0xFFFFFFFF
+        v = int(s, 16) & 0xFFFFFFFF
+        return v - 0x100000000 if v >= 0x80000000 else v
     except ValueError:
         return default
 
@@ -4051,7 +4053,9 @@ def export_kf_project(
                             st_w = round(_parse_am_vec(pss.attrib.get("value", "0"), 1, [0.0])[0], 3)
                     stype = el.attrib.get("s", ".rect")
                     if stype == ".path":
-                        ltype = "VECTOR"
+                        # Use standard Keyflow SHAPE layer/content enum so Keyflow Android never throws on unknown LayerType/ShapeType enum,
+                        # while preserving exact SVG pathData/contours for lossless round-trip back into absentcli.
+                        ltype = "SHAPE"
                         p_el = el.find("path")
                         d_val = p_el.attrib.get("d", "") if p_el is not None else ""
                         conts = [
@@ -4064,8 +4068,8 @@ def export_kf_project(
                             if c.attrib.get("d")
                         ]
                         content = {
-                            "kind": "VECTOR",
-                            "shapeType": "PATH",
+                            "kind": "SHAPE",
+                            "shapeType": "CIRCLE" if (" A " in f" {d_val} " or " a " in f" {d_val} ") else "RECTANGLE",
                             "pathData": d_val,
                             "closed": (p_el.attrib.get("closed", "true") != "false") if p_el is not None else True,
                             **({"fillRule": p_el.attrib["fillRule"]} if (p_el is not None and p_el.attrib.get("fillRule")) else {}),
@@ -4075,6 +4079,9 @@ def export_kf_project(
                             "fillColor": col_int,
                             "strokeColor": st_col,
                             "strokeWidth": st_w,
+                            "cornerRadius": 0.0,
+                            "pointCount": 5,
+                            "sweepAngle": 270.0,
                         }
                     elif stype == ".rect" and abs(box_w - canvas_w) < 4 and abs(box_h - canvas_h) < 4 and st_w <= 0.01:
                         ltype = "SOLID"
