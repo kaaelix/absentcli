@@ -990,19 +990,95 @@ def _translate_kf_fx_params(
     elif spec_id == "mirror":
         _bind_scalar("angle", "angle", float(vals.get("angle", 0.0)), lambda v: v)
     else:
-        # Generic schema-aware matching: map any matching parameter names automatically (and pin non-neutral angle/hue/stops defaults to 0 when omitted)
+        # Smart Cross-Engine Parameter Resolver for all 187 mapped Keyflow specIds:
+        # 1) Exact match, 2) Semantic alias match with range-aware normalization + animated fx_chan_kfs,
+        # 3) RGB color triplet & XY point pair assembly, 4) Neutral-default pinning so hidden AbsentMotion defaults never corrupt output.
         sch = get_effect_schema(absent_key)
         if sch and sch.get("params"):
             valid_params = {p["id"]: p for p in sch["params"]}
-            for k, v in vals.items():
-                if k in valid_params:
-                    ptype = valid_params[k].get("type", "float")
+            _GENERIC_ALIASES: Dict[str, List[str]] = {
+                "strength": ["amount", "intensity", "strength", "power", "magnitude", "factor", "mix", "radius"],
+                "amount": ["amount", "strength", "intensity", "mix", "factor", "blend", "opacity"],
+                "intensity": ["intensity", "strength", "amount", "brightness"],
+                "magnitude": ["magnitude", "strength", "amount", "amplitude", "height"],
+                "radius": ["radius", "size", "blur", "blurRadius", "spread", "distance"],
+                "blur": ["blur", "radius", "softness", "feather"],
+                "angle": ["angle", "direction", "rotation", "spin"],
+                "rotation": ["rotation", "angle", "spin"],
+                "frequency": ["frequency", "freq", "speed", "rate", "count"],
+                "freq": ["freq", "frequency", "speed", "rate"],
+                "speed": ["speed", "frequency", "rate", "velocity"],
+                "scale": ["scale", "size", "zoom", "spacing", "width"],
+                "phase": ["phase", "evolution", "offset", "shift"],
+                "evolution": ["evolution", "phase", "time", "seed"],
+                "threshold": ["threshold", "cutoff", "low"],
+                "feather": ["feather", "softness", "falloff", "smoothness"],
+                "softness": ["softness", "feather", "falloff", "blur"],
+                "opacity": ["opacity", "alpha", "amount", "mix"],
+                "alpha": ["alpha", "opacity", "amount"],
+                "stops": ["exposure", "stops", "brightness"],
+                "hue": ["hue", "hueShift", "shift"],
+                "saturation": ["saturation", "sat"],
+                "vibrance": ["vibrance"],
+                "lightness": ["lightness", "brightness"],
+                "seed": ["seed", "randomSeed"],
+            }
+            all_kf_keys = set(vals.keys()) | set(fx_chan_kfs.keys())
+
+            def _norm_to_schema(raw_v: float, pdef: Dict[str, Any]) -> float:
+                pmin = pdef.get("min")
+                pmax = pdef.get("max")
+                v = float(raw_v)
+                if isinstance(pmax, (int, float)) and pmax <= 2.5 and abs(v) > max(3.0, float(pmax) * 2.0):
+                    v = v / 100.0
+                if isinstance(pmin, (int, float)):
+                    v = max(float(pmin), v)
+                if isinstance(pmax, (int, float)):
+                    v = min(float(pmax), v)
+                return v
+
+            for pid, pdef in valid_params.items():
+                ptype = pdef.get("type", "float")
+                if ptype == "color":
+                    if pid in vals:
+                        p_vals[pid] = _int_to_argb_hex(vals[pid])
+                    elif any(k in vals for k in ("colorR", "colorG", "colorB")) and pid in ("color", "tint", "color1"):
+                        p_vals[pid] = _rgb_floats_to_hex(vals.get("colorR", 1.0), vals.get("colorG", 1.0), vals.get("colorB", 1.0))
+                    continue
+                if ptype == "point":
+                    for xk, yk in ((f"{pid}X", f"{pid}Y"), ("centerX", "centerY"), ("offsetX", "offsetY"), ("posX", "posY"), ("positionX", "positionY")):
+                        if xk in all_kf_keys or yk in all_kf_keys:
+                            dvec = pdef.get("default") if isinstance(pdef.get("default"), list) and len(pdef.get("default")) >= 2 else [0.0, 0.0]
+                            is_uv = isinstance(pdef.get("max"), (int, float)) and float(pdef["max"]) <= 3.0
+                            _bind_point(
+                                xk, yk, pid, float(dvec[0]), float(dvec[1]),
+                                (lambda vx: vx / max(1.0, float(canvas_w)) if abs(vx) > 2.5 else vx) if is_uv else (lambda vx: vx * canvas_w if abs(vx) <= 2.0 else vx),
+                                (lambda vy: vy / max(1.0, float(canvas_h)) if abs(vy) > 2.5 else vy) if is_uv else (lambda vy: vy * canvas_h if abs(vy) <= 2.0 else vy),
+                            )
+                            break
+                    continue
+
+                matched_kf: Optional[str] = None
+                if pid in all_kf_keys:
+                    matched_kf = pid
+                else:
+                    for cand in _GENERIC_ALIASES.get(pid, []):
+                        if cand in all_kf_keys:
+                            matched_kf = cand
+                            break
+                if matched_kf is not None:
+                    raw_val = vals.get(matched_kf)
                     if ptype == "switch":
-                        p_vals[k] = "true" if bool(v) and str(v) not in ("0", "0.0", "false") else "false"
-                    elif ptype == "color":
-                        p_vals[k] = _int_to_argb_hex(v)
-                    elif isinstance(v, (int, float)):
-                        _bind_scalar(k, k, float(v), lambda x: x)
+                        p_vals[pid] = "true" if bool(raw_val) and str(raw_val).lower() not in ("0", "0.0", "false") else "false"
+                    else:
+                        d_num = float(pdef.get("default", 0.0)) if isinstance(pdef.get("default"), (int, float)) else 0.0
+                        v0 = float(raw_val) if isinstance(raw_val, (int, float)) else d_num
+                        _bind_scalar(matched_kf, pid, v0, lambda x, pd=pdef: _norm_to_schema(x, pd))
+                elif pid in ("hue", "angle", "rotation", "stops", "vibrance", "lightness"):
+                    # Pin non-neutral zero-able AbsentMotion defaults to 0.0 when Keyflow omitted the channel
+                    d_def = pdef.get("default", 0.0)
+                    if isinstance(d_def, (int, float)) and abs(float(d_def)) > 1e-4:
+                        p_vals[pid] = "0.000000"
 
     return p_vals, p_kfs
 
@@ -1820,6 +1896,30 @@ def import_kf_project(
             for kf in rz_kfs:
                 ET.SubElement(rz_el, "kf", kf)
 
+        # 4b. Skew (from `transform` effect's `skew` / `skewX` / `skewY` parameter if present)
+        for tfx in fx_map.get(lid) or []:
+            if str(tfx.get("specId", "")).strip() == "transform" and bool(tfx.get("enabled", True)):
+                tvals = tfx.get("values") or {}
+                tkfs = fx_kfs_lookup.get((lid, str(tfx.get("instanceId", ""))), {})
+                sk_x0 = float(tvals.get("skew", tvals.get("skewX", 0.0)) or 0.0)
+                sk_y0 = float(tvals.get("skewY", 0.0) or 0.0)
+                sk_xk = tkfs.get("skew") or tkfs.get("skewX")
+                sk_yk = tkfs.get("skewY")
+                if abs(sk_x0) > 1e-3 or abs(sk_y0) > 1e-3 or sk_xk or sk_yk:
+                    sk_val, sk_kfs = _merge_kf_channels(
+                        [
+                            (sk_xk, sk_x0, lambda vx: math.radians(vx) if abs(vx) > 1.5 else vx),
+                            (sk_yk, sk_y0, lambda vy: math.radians(vy) if abs(vy) > 1.5 else vy),
+                        ],
+                        in_ms,
+                        out_ms,
+                        lambda arr: f"{arr[0]:.4f},{arr[1]:.4f}",
+                    )
+                    sk_el = ET.SubElement(tr, "skew", {} if sk_kfs else {"value": sk_val})
+                    for kf in sk_kfs:
+                        ET.SubElement(sk_el, "kf", kf)
+                break
+
         # 5. 3D Tilt (rotateX, rotateY)
         kf_rx = (proj.get("kfRotateX") or {}).get(lid)
         kf_ry = (proj.get("kfRotateY") or {}).get(lid)
@@ -2257,9 +2357,19 @@ def import_kf_project(
                 s_attr.update(clip_timing)
                 el = ET.SubElement(container, "shape", s_attr)
                 uses_3d = _populate_transform(el, eff_layer, parent_kf, local_w, local_h, opacity_lids=opacity_chain)
-                if uses_3d or (has_any_3d and parent_kf):
+                if uses_3d or ltype == "DEPTH" or (has_any_3d and parent_kf):
                     el.attrib["threeD"] = "true"
                 ET.SubElement(el, "property", {"name": "size", "type": "vec2", "value": f"{vw * 0.5:.2f},{vh * 0.5:.2f}"})
+                if ltype == "DEPTH":
+                    # Depth-Map 3D parallax displacement using native `absent.displacementmap`
+                    d_str = float(content.get("depthStrength", content.get("parallax", 35.0)) or 35.0)
+                    dm_el = _build_effect_element("displacementmap", {
+                        "offset": f"{d_str:.4f},{d_str * 0.65:.4f}",
+                        "fromCenter": "true",
+                    })
+                    if dm_el is not None:
+                        el.append(dm_el)
+                        stats["effectsMapped"] += 1
                 _attach_layer_effects(el, eff_layer)
                 _finish_mask_fx(el)
 
@@ -2465,8 +2575,17 @@ def import_kf_project(
                 from_trk = float(split_3d_anim.get("fromTracking", 0.0))
                 wig_px = float(split_3d_anim.get("wigglePositionX", 0.0) or 0.0)
                 wig_py = float(split_3d_anim.get("wigglePositionY", 0.0) or 0.0)
+                wig_rot = float(split_3d_anim.get("wiggleRotation", 0.0) or 0.0)
+                wig_sc = float(split_3d_anim.get("wiggleScale", 0.0) or 0.0)
                 wig_spd = float(split_3d_anim.get("wiggleSpeed", 2.0) or 2.0)
                 reverse_order = bool(split_3d_anim.get("reverse", False))
+
+                def _anim_val_at(static_v: float, kfs_key: str, t_norm: float, scale_div: float = 1.0) -> float:
+                    k_list = split_3d_anim.get(kfs_key)
+                    if not k_list:
+                        return static_v
+                    t_q = float(in_ms) + t_norm * max(1.0, float(out_ms - in_ms))
+                    return _sample_kf_track(k_list, t_q, static_v * scale_div) / scale_div
 
                 glyphs = _measure_glyph_offsets(txt_str, font_file, px_fsize, tracking_px=letter_sp)
                 word_total_w = max(
@@ -2517,35 +2636,44 @@ def import_kf_project(
                     ch_el = ET.SubElement(container, "text", c_attr)
                     ctr = ET.SubElement(ch_el, "transform")
 
-                    def _emit_char_curve(tag_name: str, eval_fn: Callable[[float], str]) -> None:
-                        vals = [eval_fn(sv) for _, sv, _ in s_pts]
+                    def _emit_char_curve(tag_name: str, eval_fn: Callable[[float, float], str]) -> None:
+                        vals = [eval_fn(sv, tn) for tn, sv, _ in s_pts]
                         if len(set(vals)) <= 1:
                             ET.SubElement(ctr, tag_name, {"value": vals[0]})
                             return
                         p_el = ET.SubElement(ctr, tag_name)
                         for p_i, (tn, sv, es) in enumerate(s_pts):
-                            kf_a = {"t": f"{tn:.6f}", "v": eval_fn(sv)}
+                            kf_a = {"t": f"{tn:.6f}", "v": eval_fn(sv, tn)}
                             if p_i > 0 and es:
                                 kf_a["e"] = es
                             ET.SubElement(p_el, "kf", kf_a)
 
                     _emit_char_curve(
                         "location",
-                        lambda sv, cx=cx_off, ts=trk_shift: (
-                            f"{cx + (1.0 - sv) * (from_px + ts):.2f},"
-                            f"{(1.0 - sv) * from_py:.2f},"
-                            f"{(1.0 - sv) * from_pz:.2f}"
+                        lambda sv, tn, cx=cx_off, gi=g_i: (
+                            f"{cx + (1.0 - sv) * (_anim_val_at(from_px, 'fromPositionXKfs', tn) + (gi - center_idx) * (_anim_val_at(from_trk, 'fromTrackingKfs', tn) * 0.35)):.2f},"
+                            f"{(1.0 - sv) * _anim_val_at(from_py, 'fromPositionYKfs', tn):.2f},"
+                            f"{(1.0 - sv) * _anim_val_at(from_pz, 'fromPositionZKfs', tn):.2f}"
                         ),
                     )
-                    if abs(from_sc - 1.0) > 1e-3 or abs(from_scy - 1.0) > 1e-3:
+                    if abs(from_sc - 1.0) > 1e-3 or abs(from_scy - 1.0) > 1e-3 or split_3d_anim.get("fromScaleKfs") or split_3d_anim.get("fromScaleYKfs"):
                         _emit_char_curve(
                             "scale",
-                            lambda sv: f"{from_sc + (1.0 - from_sc) * sv:.4f},{from_scy + (1.0 - from_scy) * sv:.4f}",
+                            lambda sv, tn: (
+                                f"{_anim_val_at(from_sc, 'fromScaleKfs', tn, 100.0) + (1.0 - _anim_val_at(from_sc, 'fromScaleKfs', tn, 100.0)) * sv:.4f},"
+                                f"{_anim_val_at(from_scy, 'fromScaleYKfs' if split_3d_anim.get('scaleSeparated') else 'fromScaleKfs', tn, 100.0) + (1.0 - _anim_val_at(from_scy, 'fromScaleYKfs' if split_3d_anim.get('scaleSeparated') else 'fromScaleKfs', tn, 100.0)) * sv:.4f}"
+                            ),
                         )
-                    if abs(from_rz) > 1e-3:
-                        _emit_char_curve("rotation", lambda sv: f"{(1.0 - sv) * from_rz:.2f}")
-                    if abs(from_rx) > 1e-3 or abs(from_ry) > 1e-3:
-                        _emit_char_curve("tilt", lambda sv: f"{(1.0 - sv) * from_rx:.2f},{(1.0 - sv) * from_ry:.2f}")
+                    if abs(from_rz) > 1e-3 or split_3d_anim.get("fromRotationKfs"):
+                        _emit_char_curve("rotation", lambda sv, tn: f"{(1.0 - sv) * _anim_val_at(from_rz, 'fromRotationKfs', tn):.2f}")
+                    if abs(from_rx) > 1e-3 or abs(from_ry) > 1e-3 or split_3d_anim.get("fromRotationXKfs") or split_3d_anim.get("fromRotationYKfs"):
+                        _emit_char_curve(
+                            "tilt",
+                            lambda sv, tn: (
+                                f"{(1.0 - sv) * _anim_val_at(from_rx, 'fromRotationXKfs', tn):.2f},"
+                                f"{(1.0 - sv) * _anim_val_at(from_ry, 'fromRotationYKfs', tn):.2f}"
+                            ),
+                        )
                     ch_op_val, ch_op_kfs = _build_combined_opacity(opacity_chain, in_ms, out_ms, char_s_pts=s_pts, from_op=from_op)
                     if ch_op_kfs or abs(float(ch_op_val) - 1.0) > 1e-3:
                         ch_op_el = ET.SubElement(ctr, "opacity", {} if ch_op_kfs else {"value": ch_op_val})
@@ -2575,6 +2703,25 @@ def import_kf_project(
                         })
                         if osc_el is not None:
                             ch_el.append(osc_el)
+                    if abs(wig_rot) > 0.25:
+                        sw_el = _build_effect_element("swing", {
+                            "freq": f"{max(0.2, min(16.0, wig_spd)):.4f}",
+                            "angle1": f"{-abs(wig_rot):.4f}",
+                            "angle2": f"{abs(wig_rot):.4f}",
+                            "phase": f"{(g_i * 0.31) % 2.0:.4f}",
+                        })
+                        if sw_el is not None:
+                            ch_el.append(sw_el)
+                    if abs(wig_sc) > 0.25:
+                        sc_frac = min(0.85, abs(wig_sc) / 100.0 if abs(wig_sc) > 1.0 else abs(wig_sc))
+                        ps_el = _build_effect_element("pulsesize", {
+                            "frequency": f"{max(0.2, min(16.0, wig_spd)):.4f}",
+                            "shrink": f"{max(0.05, 1.0 - sc_frac):.4f}",
+                            "grow": f"{min(2.0, 1.0 + sc_frac):.4f}",
+                            "phase": f"{(g_i * 0.23) % 2.0:.4f}",
+                        })
+                        if ps_el is not None:
+                            ch_el.append(ps_el)
                     _attach_layer_effects(
                         ch_el,
                         eff_layer,
@@ -2773,6 +2920,51 @@ def import_kf_project(
 
         _emit_single_layer(root, layer, canvas_w, canvas_h, inside_precomp_group=False, mask_mode=mask_modes.get(lid))
         emitted_ids.add(lid)
+
+    # Emit native AbsentMotion `<valueLink>` bindings when Keyflow project defines property/rig-control links
+    raw_links = proj.get("propertyLinks") or proj.get("links") or proj.get("expressions") or []
+    if isinstance(raw_links, list) and raw_links:
+        el_by_am_id: Dict[str, ET.Element] = {}
+        for node in root.iter():
+            nid = node.attrib.get("id")
+            if nid:
+                el_by_am_id[nid] = node
+        _KF_PROP_TO_AM = {
+            "x": ("location", "0"), "y": ("location", "1"), "z": ("location", "2"),
+            "posX": ("location", "0"), "posY": ("location", "1"), "posZ": ("location", "2"),
+            "scale": ("scale", "0"), "scaleX": ("scale", "0"), "scaleY": ("scale", "1"),
+            "rotate": ("rotation", "0"), "rotation": ("rotation", "0"),
+            "rotateX": ("tilt", "0"), "rotateY": ("tilt", "1"),
+            "opacity": ("opacity", "0"),
+        }
+        for lnk in raw_links:
+            if not isinstance(lnk, dict):
+                continue
+            tgt_kf = str(lnk.get("targetLayerId") or lnk.get("layerId") or "")
+            src_kf = str(lnk.get("sourceLayerId") or lnk.get("driverId") or "")
+            if tgt_kf not in id_map or src_kf not in id_map:
+                continue
+            tgt_el = el_by_am_id.get(str(id_map[tgt_kf]))
+            if tgt_el is None:
+                continue
+            tr_el = tgt_el.find("transform")
+            if tr_el is None:
+                continue
+            t_prop, t_comp = _KF_PROP_TO_AM.get(str(lnk.get("targetProp") or lnk.get("prop") or "rotation"), ("rotation", "0"))
+            s_prop, s_comp = _KF_PROP_TO_AM.get(str(lnk.get("sourceProp") or "rotation"), ("rotation", "0"))
+            prop_node = tr_el.find(t_prop)
+            if prop_node is None:
+                prop_node = ET.SubElement(tr_el, t_prop, {"value": "0"})
+            vl_attr = {
+                "source": str(id_map[src_kf]),
+                "sourceKind": "transform",
+                "sourceProperty": s_prop,
+                "sourceComponent": s_comp,
+                "component": t_comp,
+                "multiply": f"{float(lnk.get('multiply', lnk.get('multiplier', 1.0))):.4f}",
+                "add": f"{float(lnk.get('add', lnk.get('offset', 0.0))):.4f}",
+            }
+            ET.SubElement(prop_node, "valueLink", vl_attr)
 
     # Optional Optical Deep Glow post-pass (matches Project_57.mp4 optical bloom & exports 1:1 to Official AM deepglow2)
     if bloom:
